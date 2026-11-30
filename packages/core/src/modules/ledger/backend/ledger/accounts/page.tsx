@@ -455,6 +455,7 @@ export default function LedgerAccountsPage() {
     const list: ColumnDef<ChartRow>[] = [
       {
         id: 'account',
+        meta: { truncate: false },
         accessorKey: 'number',
         header: t('ledger.accounts.list.columns.account', 'Account'),
         cell: ({ row }) => {
