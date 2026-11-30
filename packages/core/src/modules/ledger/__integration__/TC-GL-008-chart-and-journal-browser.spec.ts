@@ -47,10 +47,12 @@ test('manages the chart of accounts and reads a posted entry as a viewer', async
       main.getByRole('button', { name: 'Create', exact: true }).first().click(),
     ])
     expect(createdAccount.status()).toBe(201)
+    // The account form is an account-create caller: it sends an Idempotency-Key.
+    expect(createdAccount.request().headers()['idempotency-key']).toMatch(/^\d+\.\d{4}-\d{2}-\d{2}\.[A-Za-z0-9_-]{22,}$/)
     const debitAccountId = expectId((await createdAccount.json() as { id?: string }).id, 'Debit account ID')
+    // The chart lists accounts under their account type; editing is the pencil button of the row.
     const accountRow = main.getByRole('row', { name: /QA Materials debit/ })
-    await accountRow.getByRole('button', { name: 'Open actions' }).click()
-    await page.getByRole('menuitem', { name: 'Edit', exact: true }).click()
+    await accountRow.getByRole('link', { name: 'Edit', exact: true }).click()
     await expect(main.getByRole('textbox', { name: 'Description' })).toHaveValue('QA Materials debit')
     await main.getByRole('textbox', { name: 'Description' }).fill('QA Stored debit account')
     await main.getByRole('button', { name: 'Save changes' }).first().click()
