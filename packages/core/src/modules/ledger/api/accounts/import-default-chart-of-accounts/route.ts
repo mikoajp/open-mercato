@@ -41,6 +41,7 @@ import type {
   ImportDefaultChartOfAccountsInput,
   ImportDefaultChartOfAccountsResult,
 } from '../../../commands/importDefaultChartOfAccounts'
+import { withIdempotencyKey } from '../../../lib/idempotencyHttp'
 
 const logger = createLogger('ledger').child({ component: 'api/accounts/import-default-chart-of-accounts' })
 
@@ -57,7 +58,13 @@ export const metadata = {
   POST: { requireAuth: true, requireFeatures: [IMPORT_FEATURE] },
 }
 
+// Optional `Idempotency-Key` (required once the organization's cutover flag
+// is on): the import is an account-create caller, see lib/idempotency.ts.
 export async function POST(req: Request) {
+  return withIdempotencyKey(req, { operation: 'ledger.accounts.import_default_chart', handle: importDefaultChart })
+}
+
+async function importDefaultChart(req: Request) {
   const { translate } = await resolveTranslations()
   try {
     const container = await createRequestContainer()

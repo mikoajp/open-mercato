@@ -22,6 +22,7 @@ import {
 import { DEFAULT_CHART_OF_ACCOUNTS_PL, type DefaultChartOfAccountsAccountTypeSeed } from '../lib/defaultChartOfAccounts'
 import { PL_JURISDICTION, accountNumberFitsType, checkTypeNumber } from '../lib/accountNumbering'
 import { seedPolishAccountGroups } from '../lib/seeds'
+import { completeIdempotencyReceiptInTransaction } from '../lib/idempotency'
 
 type Scope = { organizationId: string; tenantId: string }
 
@@ -278,6 +279,13 @@ const importDefaultChartOfAccountsCommand: CommandHandler<
           ],
           { transaction: true, label: 'ledger.importDefaultChartOfAccounts' },
         )
+        // With an `Idempotency-Key` (lib/idempotency.ts) the receipt commits
+        // together with the imported chart. No-op for a keyless request.
+        await completeIdempotencyReceiptInTransaction(em, ctx.request, {
+          status: 200,
+          body: { ok: true, createdAccountTypeCount: createdTypeRecords.length, createdAccountCount: createdAccountRecords.length },
+          outcomeRef: 'default_chart_imported',
+        })
       })
     } catch (err) {
       // Two concurrent imports against the same empty chart of accounts can
