@@ -3,7 +3,6 @@ import { z } from 'zod'
 import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
 import { getAuthFromRequest, type AuthContext } from '@open-mercato/shared/lib/auth/server'
 import { CrudHttpError, isCrudHttpError } from '@open-mercato/shared/lib/crud/errors'
-import { createLogger } from '@open-mercato/shared/lib/logger'
 import { resolveTranslations } from '@open-mercato/shared/lib/i18n/server'
 import { AdvisoryLockUnavailableError } from '@open-mercato/shared/lib/db/advisoryLock'
 import { getCommandInterceptorHttpRejection } from '@open-mercato/shared/lib/commands/errors'
@@ -12,8 +11,7 @@ import {
   type OrganizationScope,
 } from '@open-mercato/core/modules/directory/utils/organizationScope'
 import type { Translate } from './accounts'
-
-const logger = createLogger('sales_invoices_gl_posting')
+import { reportUnexpectedRouteError } from './routeRequest'
 
 export type RouteScope = { tenantId: string; organizationId: string }
 
@@ -68,29 +66,40 @@ export async function resolveScopedRouteContext(req: Request): Promise<ScopedRou
   }
 }
 
-export type BusyMessage = { key: string; fallback: string }
+export type RouteMessage = { key: string; fallback: string }
+
+export type RouteErrorMessages = {
+  busy: RouteMessage
+  invalid: RouteMessage
+  failureCode: string
+}
 
 /**
  * Maps a route failure to a JSON response: a `CrudHttpError` keeps its status
- * and body, a `ZodError` is 400, an unavailable advisory lock is 503 with the
- * given busy message, anything else is logged and answered with 500.
+ * and body, a `ZodError` is 400 with the given invalid-request message, an
+ * unavailable advisory lock is 503 with the given busy message, anything else
+ * is logged, reported to telemetry under the given stable `failureCode` and
+ * answered with a translated 500.
  */
-export async function routeErrorResponse(err: unknown, label: string, busy: BusyMessage) {
+export async function routeErrorResponse(err: unknown, label: string, messages: RouteErrorMessages) {
   if (isCrudHttpError(err)) {
     return NextResponse.json(err.body, { status: err.status })
   }
+  const { translate } = await resolveTranslations()
   if (err instanceof z.ZodError) {
-    return NextResponse.json({ error: 'Invalid request', details: err.issues }, { status: 400 })
+    return NextResponse.json(
+      { error: translate(messages.invalid.key, messages.invalid.fallback), details: err.issues },
+      { status: 400 },
+    )
   }
   const interceptorRejection = getCommandInterceptorHttpRejection(err)
   if (interceptorRejection) {
     return NextResponse.json(interceptorRejection.body, { status: interceptorRejection.status })
   }
-  const { translate } = await resolveTranslations()
   if (err instanceof AdvisoryLockUnavailableError) {
-    return NextResponse.json({ error: translate(busy.key, busy.fallback) }, { status: 503 })
+    return NextResponse.json({ error: translate(messages.busy.key, messages.busy.fallback) }, { status: 503 })
   }
-  logger.error(`${label} Unexpected error`, { err })
+  reportUnexpectedRouteError(err, label, messages.failureCode)
   return NextResponse.json(
     { error: translate('sales_invoices_gl_posting.errors.unexpected', 'Internal server error') },
     { status: 500 },

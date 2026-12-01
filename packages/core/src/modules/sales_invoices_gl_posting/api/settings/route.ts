@@ -12,6 +12,7 @@ import {
   type SalesInvoiceGlPostingSettings,
 } from '../../lib/moduleConfig'
 import { resolveScopedRouteContext, routeErrorResponse, type ScopedRouteContext } from '../../lib/routeContext'
+import { readJsonBody } from '../../lib/routeRequest'
 
 export const metadata = {
   GET: { requireAuth: true, requireFeatures: ['sales_invoices_gl_posting.settings.manage'] },
@@ -26,9 +27,16 @@ const settingsResponseSchema = z.object({
   updatedAt: z.string().nullable(),
 })
 
-const SETTINGS_BUSY = {
-  key: 'sales_invoices_gl_posting.errors.settingsBusy',
-  fallback: 'The settings are being saved by someone else. Try again.',
+const SETTINGS_ERRORS = {
+  busy: {
+    key: 'sales_invoices_gl_posting.errors.settingsBusy',
+    fallback: 'The settings are being saved by someone else. Try again.',
+  },
+  invalid: {
+    key: 'sales_invoices_gl_posting.errors.invalidRequest',
+    fallback: 'The settings request is invalid.',
+  },
+  failureCode: 'sales_invoices_gl_posting.settings_route_failed',
 }
 
 function tryResolveConfigService(container: ScopedRouteContext['container']): ModuleConfigService | null {
@@ -50,7 +58,7 @@ function serialize(settings: SalesInvoiceGlPostingSettings) {
 }
 
 function errorResponse(err: unknown, method: string) {
-  return routeErrorResponse(err, `sales_invoices_gl_posting.settings.${method}`, SETTINGS_BUSY)
+  return routeErrorResponse(err, `sales_invoices_gl_posting.settings.${method}`, SETTINGS_ERRORS)
 }
 
 async function GET(req: Request) {
@@ -67,7 +75,7 @@ async function GET(req: Request) {
 async function PUT(req: Request) {
   try {
     const context = await resolveScopedRouteContext(req)
-    const body = settingsUpdateSchema.parse(await req.json())
+    const body = settingsUpdateSchema.parse(await readJsonBody(req, context.translate))
     const { updatedAt, ...requested } = body
     const guarded = await runRouteMutationGuards({
       container: context.container,

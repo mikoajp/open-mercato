@@ -5,6 +5,7 @@ import { runRouteMutationGuards } from '@open-mercato/shared/lib/crud/route-muta
 import type { OpenApiMethodDoc, OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { postInvoiceBodySchema } from '../../../../data/validators'
 import { resolveScopedRouteContext, routeErrorResponse } from '../../../../lib/routeContext'
+import { readJsonBody } from '../../../../lib/routeRequest'
 import {
   POST_SALES_INVOICE_COMMAND_ID,
   POSTING_RESOURCE_KIND,
@@ -15,9 +16,16 @@ export const metadata = {
   POST: { requireAuth: true, requireFeatures: ['sales_invoices_gl_posting.invoices.post'] },
 }
 
-const POSTING_BUSY = {
-  key: 'sales_invoices_gl_posting.errors.postingBusy',
-  fallback: 'This invoice is being posted by another request. Try again.',
+const POSTING_ERRORS = {
+  busy: {
+    key: 'sales_invoices_gl_posting.errors.postingBusy',
+    fallback: 'This invoice is being posted by another request. Try again.',
+  },
+  invalid: {
+    key: 'sales_invoices_gl_posting.errors.invalidPostingRequest',
+    fallback: 'The posting request is invalid.',
+  },
+  failureCode: 'sales_invoices_gl_posting.posting_route_failed',
 }
 
 const salesInvoiceIdSchema = z.uuid()
@@ -36,7 +44,7 @@ async function POST(req: Request, context: RouteParams) {
     const params = await context.params
     const salesInvoiceId = salesInvoiceIdSchema.parse(params.salesInvoiceId)
     const route = await resolveScopedRouteContext(req)
-    const body = postInvoiceBodySchema.parse(await req.json())
+    const body = postInvoiceBodySchema.parse(await readJsonBody(req, route.translate))
     const guarded = await runRouteMutationGuards({
       container: route.container,
       req,
@@ -79,7 +87,7 @@ async function POST(req: Request, context: RouteParams) {
       operationDate: result.operationDate,
     })
   } catch (err) {
-    return routeErrorResponse(err, 'sales_invoices_gl_posting.postings.POST', POSTING_BUSY)
+    return routeErrorResponse(err, 'sales_invoices_gl_posting.postings.POST', POSTING_ERRORS)
   }
 }
 
