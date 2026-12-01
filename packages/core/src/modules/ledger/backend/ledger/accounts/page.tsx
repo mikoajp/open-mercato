@@ -488,6 +488,7 @@ export default function LedgerAccountsPage() {
     list.push(
       {
         id: 'accountType',
+        meta: { truncate: false },
         header: t('ledger.accounts.list.columns.accountType', 'Account type'),
         cell: ({ row }) => {
           const data = row.original
