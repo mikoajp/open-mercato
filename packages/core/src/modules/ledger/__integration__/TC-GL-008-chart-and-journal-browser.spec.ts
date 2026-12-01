@@ -4,7 +4,7 @@ import {
   createCurrencyFixture, deleteCurrenciesEntityIfExists, generateUniqueCurrencyCode,
 } from '@open-mercato/core/helpers/integration/currenciesFixtures'
 import { apiRequest, getAuthToken } from '@open-mercato/core/helpers/integration/api'
-import { acknowledgeGlobalNotices } from '@open-mercato/core/helpers/integration/auth'
+import { acknowledgeGlobalNotices, login } from '@open-mercato/core/helpers/integration/auth'
 import {
   createOrganizationFixture, createUserFixture, deleteOrganizationIfExists, deleteUserIfExists,
 } from '@open-mercato/core/helpers/integration/authFixtures'
@@ -179,9 +179,9 @@ test('manages the chart of accounts and reads a posted entry as a viewer', async
  * The account list routes span the selected organization and its child
  * organizations, while account balances read the selected organization only.
  * With organization A selected the chart lists A's accounts and asks balances
- * for them only; under "All organizations" (a user with access to every
- * organization) it lists the accounts of A and its child B without the
- * balance column and sends no balance request.
+ * for them only; under "All organizations" (superadmin, the caller that can
+ * select every organization of the tenant) it lists the accounts of A and its
+ * child B without the balance column and sends no balance request.
  */
 test('the chart of accounts lists the selected organization only, and every organization without balances', async ({ page, browser, request, baseURL }) => {
   test.setTimeout(120_000)
@@ -191,7 +191,6 @@ test('the chart of accounts lists the selected organization only, and every orga
   const organizationA = scope.organizationId
   let organizationB: string | null = null
   let userId: string | null = null
-  let unrestrictedUserId: string | null = null
   try {
     organizationB = await createOrganizationFixture(request, token, { tenantId, parentId: organizationA, name: `Ledger child organization ${randomUUID()}` })
     const headersFor = (organizationId: string) => ({ Cookie: `om_selected_tenant=${tenantId}; om_selected_org=${organizationId}` })
@@ -242,16 +241,7 @@ test('the chart of accounts lists the selected organization only, and every orga
 
     const unrestricted = await browser.newPage({ baseURL })
     try {
-      const unrestrictedStamp = randomUUID()
-      const unrestrictedEmail = `ledger-chart-all-orgs-${unrestrictedStamp}@example.com`
-      const unrestrictedPassword = `Test-${unrestrictedStamp}!`
-      unrestrictedUserId = await createUserFixture(request, token, { email: unrestrictedEmail, password: unrestrictedPassword, organizationId: organizationA, roles: [] })
-      const unrestrictedAcl = await apiRequest(request, 'PUT', '/api/auth/users/acl', {
-        token, data: { userId: unrestrictedUserId, tenantId, organizations: null, features },
-      })
-      expect(unrestrictedAcl.status()).toBe(200)
-      await getAuthToken(unrestricted.request, unrestrictedEmail, unrestrictedPassword)
-      await acknowledgeGlobalNotices(unrestricted)
+      await login(unrestricted, 'superadmin')
       await select(unrestricted, '__all__')
       const unrestrictedBalanceCalls: string[] = []
       unrestricted.on('request', (req) => {
@@ -261,14 +251,14 @@ test('the chart of accounts lists the selected organization only, and every orga
       const unrestrictedMain = unrestricted.getByRole('main')
       await expect(unrestrictedMain.getByRole('row', { name: /QA Scope A first/ })).toBeVisible()
       await expect(unrestrictedMain.getByRole('row', { name: /QA Scope B child/ })).toBeVisible()
-      await expect(unrestrictedMain.getByRole('columnheader', { name: /^Balance/ })).toHaveCount(0)
+      await expect(unrestrictedMain.getByRole('columnheader', { name: 'Balance side', exact: true })).toBeVisible()
+      await expect(unrestrictedMain.getByRole('columnheader', { name: /^Balance( [A-Z]{3})?$/ })).toHaveCount(0)
       await unrestricted.waitForTimeout(1_500)
       expect(unrestrictedBalanceCalls).toEqual([])
     } finally {
       await unrestricted.close()
     }
   } finally {
-    if (unrestrictedUserId) await deleteUserIfExists(request, token, unrestrictedUserId)
     if (userId) await deleteUserIfExists(request, token, userId)
     if (organizationB) await deleteOrganizationIfExists(request, token, organizationB)
     await fixture.cleanup()
