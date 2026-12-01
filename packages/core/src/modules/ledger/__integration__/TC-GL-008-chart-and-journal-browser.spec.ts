@@ -182,6 +182,10 @@ test('manages the chart of accounts and reads a posted entry as a viewer', async
  * for them only; under "All organizations" (superadmin, the caller that can
  * select every organization of the tenant) it lists the accounts of A and its
  * child B without the balance column and sends no balance request.
+ * The chart's account type filter, the account types list and the account
+ * type picker of a new account follow the same rule; under "All
+ * organizations" the account types list shows both organizations and a new
+ * account asks for one organization.
  */
 test('the chart of accounts lists the selected organization only, and every organization without balances', async ({ page, browser, request, baseURL }) => {
   test.setTimeout(120_000)
@@ -207,7 +211,7 @@ test('the chart of accounts lists the selected organization only, and every orga
         { name: 'om_selected_org', value: organization, url: cookieUrl },
       ])
     }
-    const features = ['ledger.accounts.view', 'ledger.reports.view']
+    const features = ['ledger.accounts.view', 'ledger.accounts.manage', 'ledger.reports.view']
 
     const stamp = randomUUID()
     const email = `ledger-chart-two-orgs-${stamp}@example.com`
@@ -239,6 +243,21 @@ test('the chart of accounts lists the selected organization only, and every orga
     expect(balanceCalls.some((url) => url.includes(accountB))).toBe(false)
     expect(balanceCalls.every((url) => url.includes(accountA1) || url.includes(accountA2))).toBe(true)
 
+    await main.getByRole('button', { name: /^Filters/ }).first().click()
+    const typeFilter = page.locator('div.space-y-2').filter({ has: page.locator('div.text-sm.font-medium', { hasText: /^Account type$/ }) }).last()
+    await typeFilter.getByRole('combobox').click()
+    await expect(page.getByRole('option', { name: '457 QA Scope A', exact: true })).toBeVisible()
+    await expect(page.getByRole('option', { name: '458 QA Scope B', exact: true })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+
+    await page.goto('/backend/ledger/account-types')
+    await expect(main.getByRole('row', { name: /QA Scope A/ })).toBeVisible()
+    await expect(main.getByRole('row', { name: /QA Scope B/ })).toHaveCount(0)
+
+    await page.goto('/backend/ledger/accounts/create')
+    await expect(main.locator('select option').filter({ hasText: 'QA Scope A (457)' })).toHaveCount(1)
+    await expect(main.locator('select option').filter({ hasText: 'QA Scope B (458)' })).toHaveCount(0)
+
     const unrestricted = await browser.newPage({ baseURL })
     try {
       await login(unrestricted, 'superadmin')
@@ -255,6 +274,12 @@ test('the chart of accounts lists the selected organization only, and every orga
       await expect(unrestrictedMain.getByRole('columnheader', { name: /^Balance( [A-Z]{3})?$/ })).toHaveCount(0)
       await unrestricted.waitForTimeout(1_500)
       expect(unrestrictedBalanceCalls).toEqual([])
+
+      await unrestricted.goto('/backend/ledger/account-types')
+      await expect(unrestrictedMain.getByRole('row', { name: /QA Scope A/ })).toBeVisible()
+      await expect(unrestrictedMain.getByRole('row', { name: /QA Scope B/ })).toBeVisible()
+      await unrestricted.goto('/backend/ledger/accounts/create')
+      await expect(unrestrictedMain.getByTestId('ledger-account-create-organization-required')).toBeVisible()
     } finally {
       await unrestricted.close()
     }
