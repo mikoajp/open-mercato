@@ -16,7 +16,8 @@ import { createLedgerBrowserFixture } from './ledgerBrowserFixture'
  * own organization. Organization B is a child of A, so with A selected the
  * fiscal-periods list spans both. Both have a period covering 2025-03-20:
  * A's (starting earlier, so listed first) is locked, B's is open. An entry of
- * organization B must show "Period open", never A's lock.
+ * organization B must show "Period open", never A's lock. The journal
+ * entries list with A selected shows A's entry only, not B's (both are #1).
  */
 test('the entry detail shows the period of the entry organization only', async ({ page, request, baseURL }) => {
   test.setTimeout(120_000)
@@ -74,6 +75,21 @@ test('the entry detail shows the period of the entry organization only', async (
     expect(listed[0].id).toBe(lockedA)
     await expect(main.getByText('Period open', { exact: true })).toBeVisible()
     await expect(main.getByText('Period locked', { exact: true })).toHaveCount(0)
+
+    const typeA = await createAccountTypeFixture(request, token, { tenantId, organizationId: organizationA, number: '401', name: 'QA services A', normalBalance: 'DEBIT' }, { headers: headersA })
+    const debitA = await createAccountFixture(request, token, { tenantId, organizationId: organizationA, number: '401-1', accountTypeId: typeA, description: 'QA services A' }, { headers: headersA })
+    const creditA = await createAccountFixture(request, token, { tenantId, organizationId: organizationA, number: '401-2', accountTypeId: typeA, description: 'QA settlements A' }, { headers: headersA })
+    await seedJournalEntryInDb({
+      tenantId, organizationId: organizationA, currencyId: randomUUID(), operationDate: '2025-03-10', sequenceNumber: 1,
+      description: 'QA entry of organization A',
+      lines: [
+        { accountId: debitA, debit: '20.0000', credit: '0' },
+        { accountId: creditA, debit: '0', credit: '20.0000' },
+      ],
+    })
+    await page.goto('/backend/ledger/journal-entries')
+    await expect(main.getByRole('row', { name: /QA entry of organization A/ })).toBeVisible()
+    await expect(main.getByRole('row', { name: /QA entry of organization B/ })).toHaveCount(0)
   } finally {
     if (userId) await deleteUserIfExists(request, token, userId)
     if (organizationB) await deleteOrganizationIfExists(request, token, organizationB)
