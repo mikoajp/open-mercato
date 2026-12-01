@@ -126,7 +126,9 @@ test('the trial balance period picker lists the selected organization only', asy
  * unlock act on the selected organization only. With organization A selected
  * the list shows A's periods with their lock actions, not B's; under "All
  * organizations" (superadmin) it shows the periods of both with an
- * organization column and no action that needs one organization.
+ * organization column and no action that needs one organization. At 390 px
+ * the table scrolls inside its card while the page itself does not scroll
+ * sideways (the list actions wrap like the chart of accounts ones).
  */
 test('the fiscal periods list shows the selected organization only, and every organization read-only', async ({ page, browser, request, baseURL }) => {
   test.setTimeout(120_000)
@@ -169,6 +171,15 @@ test('the fiscal periods list shows the selected organization only, and every or
     await expect(main.getByRole('row', { name: /2099-03-15/ })).toHaveCount(0)
     await expect(rowA.getByRole('button', { name: 'Open actions' })).toBeVisible()
     await expect(main.getByRole('columnheader', { name: 'Organization', exact: true })).toHaveCount(0)
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/backend/ledger/fiscal-periods')
+    await expect(main.getByRole('link', { name: 'New fiscal period', exact: true })).toBeVisible()
+    await expect(rowA).toBeVisible()
+    await expect.poll(() => page.evaluate(() => {
+      const scroller = document.scrollingElement
+      return scroller ? scroller.scrollWidth - scroller.clientWidth : -1
+    })).toBeLessThanOrEqual(0)
 
     const unrestricted = await browser.newPage({ baseURL })
     try {
