@@ -24,6 +24,7 @@ export type ChartAccountType = {
   name: string
   normalBalance: NormalBalance
   accountGroupId: string | null
+  organizationId?: string
 }
 
 export type ChartAccountGroup = { id: string; code: string; name: string }
@@ -162,6 +163,17 @@ export function buildChartRows(
     })
   }
   return rows
+}
+
+/**
+ * The rows of one organization. The list routes span the request scope (the
+ * selected organization and its child organizations), while balances, the
+ * import and the reports read the selected organization only; `null` (no
+ * single organization selected) keeps every row.
+ */
+export function ofOrganization<T extends { organizationId?: string }>(items: T[], organizationId: string | null): T[] {
+  if (organizationId === null) return items
+  return items.filter((item) => item.organizationId === organizationId)
 }
 
 export function countAccounts(rows: ChartTypeRow[]): number {
