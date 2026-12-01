@@ -136,6 +136,7 @@ export type TrialBalanceProblem =
   | 'accounting_policy_unavailable'
   | 'fiscal_year_unavailable'
   | 'period_not_found'
+  | 'organization_required'
   | 'forbidden'
   | 'failed'
 
@@ -148,6 +149,7 @@ const KNOWN_CODES = new Set<TrialBalanceProblem>([
   'accounting_policy_unavailable',
   'fiscal_year_unavailable',
   'period_not_found',
+  'organization_required',
 ])
 
 /** What a failed report call means for the screen. */
@@ -160,7 +162,17 @@ export function classifyTrialBalanceFailure(status: number, body: unknown): Tria
   return 'failed'
 }
 
-export type PeriodOption = { id: string; startDate: string; endDate: string; isLocked: boolean }
+export type PeriodOption = { id: string; organizationId: string; startDate: string; endDate: string; isLocked: boolean }
+
+/**
+ * The periods the report can be run for: those of the one organization the
+ * report reads (the selected organization, `selectedId` on the server). The
+ * fiscal-periods list spans every organization of the request scope,
+ * including child organizations, so it is narrowed here.
+ */
+export function periodsOfOrganization(periods: PeriodOption[], organizationId: string): PeriodOption[] {
+  return periods.filter((period) => period.organizationId === organizationId)
+}
 
 /**
  * The period the report opens on: the latest one that has already ended
