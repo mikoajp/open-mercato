@@ -6,10 +6,19 @@ import { sumAmountUnits } from '../../lib/decimalAmount'
 
 export type FiscalPeriodSummary = { id: string; startDate: string; endDate: string; isLocked: boolean }
 
-/** The period whose closed date range contains `date` (YYYY-MM-DD), if any. */
-export function findPeriodForDate<T extends FiscalPeriodSummary>(periods: T[], date: string): T | null {
+/**
+ * The period of `organizationId` whose closed date range contains `date`
+ * (YYYY-MM-DD), if any: the rule of postJournalEntry's
+ * requireCoveringUnlockedFiscalPeriod (operation date, entry organization).
+ * The period list may span several organizations of the request scope.
+ */
+export function findPeriodForDate<T extends FiscalPeriodSummary & { organizationId: string }>(
+  periods: T[],
+  date: string,
+  organizationId: string,
+): T | null {
   const day = date.slice(0, 10)
-  return periods.find((period) => period.startDate <= day && day <= period.endDate) ?? null
+  return periods.find((period) => period.organizationId === organizationId && period.startDate <= day && day <= period.endDate) ?? null
 }
 
 export type EntryBalance = { debit: bigint; credit: bigint; difference: bigint; balanced: boolean }
