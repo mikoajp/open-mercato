@@ -18,6 +18,12 @@ const mockContainer = {
   }),
 }
 
+// The Idempotency-Key protocol has its own tests (lib/__tests__/idempotency.test.ts,
+// TC-GL-015); here the wrapper passes a keyless request straight through.
+jest.mock('../../../../lib/idempotencyHttp', () => ({
+  withIdempotencyKey: (req: Request, options: { handle: (request: Request) => Promise<Response> }) => options.handle(req),
+}))
+
 jest.mock('@open-mercato/shared/lib/di/container', () => ({
   createRequestContainer: jest.fn(async () => mockContainer),
 }))
