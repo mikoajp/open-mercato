@@ -92,6 +92,16 @@ async function pickAccount(page: Page, line: number, query: string, label: RegEx
   await page.getByRole('option', { name: label }).first().click();
 }
 
+async function expectNotCoveredByFloatingCta(page: Page, target: ReturnType<Page['getByTestId']>): Promise<void> {
+  const cta = page.locator('.om-demo-feedback-floating');
+  if (!(await cta.isVisible().catch(() => false))) return;
+  const [ctaBox, targetBox] = await Promise.all([cta.boundingBox(), target.boundingBox()]);
+  if (!ctaBox || !targetBox) return;
+  const overlaps = targetBox.x < ctaBox.x + ctaBox.width && ctaBox.x < targetBox.x + targetBox.width
+    && targetBox.y < ctaBox.y + ctaBox.height && ctaBox.y < targetBox.y + targetBox.height;
+  expect(overlaps, `Post ${JSON.stringify(targetBox)} is covered by the floating CTA ${JSON.stringify(ctaBox)}`).toBe(false);
+}
+
 const randomSlug = (prefix: string) => `${prefix}-${randomUUID().slice(0, 8)}`;
 
 async function createTenant(request: APIRequestContext, token: string, name: string): Promise<string> {
@@ -338,6 +348,9 @@ test.describe('TC-GL-021: manual journal entry (POST /api/ledger/journal-entries
       await expect(page.getByTestId('ledger-manual-entry-balance')).toContainText('Balanced');
       await expect(post).toBeEnabled();
       await expect(page.getByTestId('ledger-manual-entry-total-debit')).toHaveText('100.00');
+      await expectNotCoveredByFloatingCta(page, post);
+      await page.getByTestId('ledger-manual-entry-actions').scrollIntoViewIfNeeded();
+      await expectNotCoveredByFloatingCta(page, post);
       await shot(page, '04-zbilansowany.png');
 
       const invalid = await apiRequest(request, 'POST', '/api/ledger/journal-entries', {

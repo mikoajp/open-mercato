@@ -523,7 +523,10 @@ export default function CreateManualJournalEntryPage() {
             </Alert>
           ) : null}
 
-          <div className="flex flex-wrap justify-end gap-2">
+          <div
+            className="flex flex-wrap justify-end gap-2 [body[data-demo-feedback-fab=visible]_&]:pr-20"
+            data-testid="ledger-manual-entry-actions"
+          >
             <Button asChild variant="outline">
               <Link href="/backend/ledger/journal-entries">{t('ledger.journal_entries.create.action.cancel', 'Cancel')}</Link>
             </Button>
