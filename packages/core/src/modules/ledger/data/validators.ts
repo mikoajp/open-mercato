@@ -35,6 +35,14 @@ function toMinorUnits(amount: string | undefined): bigint {
   return BigInt(whole) * 10000n + BigInt(paddedFraction)
 }
 
+// Object-level refinements still run after a field's own refine failed, so
+// an amount that failed `moneyStringSchema` must not reach `BigInt` (it would
+// throw instead of reporting). Such a line is already reported at its field.
+function minorUnitsIfValid(amount: string | undefined): bigint | null {
+  if (amount === undefined) return 0n
+  return MONEY_PATTERN.test(amount) ? toMinorUnits(amount) : null
+}
+
 // Exchange rate: non-negative decimal, at most 8 decimal places (matches the
 // `numeric(18,8)` columns). Shared by the header and by each line.
 const exchangeRateSchema = z.string().refine((value) => /^\d+(\.\d{1,8})?$/.test(value), {
@@ -64,8 +72,9 @@ export const journalEntryLineInputSchema = z
   })
   .refine(
     (line) => {
-      const debit = toMinorUnits(line.debit)
-      const credit = toMinorUnits(line.credit)
+      const debit = minorUnitsIfValid(line.debit)
+      const credit = minorUnitsIfValid(line.credit)
+      if (debit === null || credit === null) return true
       return (debit === 0n || credit === 0n) && (debit > 0n || credit > 0n)
     },
     {
@@ -129,9 +138,11 @@ export const postJournalEntrySchema = z
   })
   .refine(
     (data) => {
-      const totalDebit = data.lines.reduce((sum, line) => sum + toMinorUnits(line.debit), 0n)
-      const totalCredit = data.lines.reduce((sum, line) => sum + toMinorUnits(line.credit), 0n)
-      return totalDebit === totalCredit
+      const debits = data.lines.map((line) => minorUnitsIfValid(line.debit))
+      const credits = data.lines.map((line) => minorUnitsIfValid(line.credit))
+      if (debits.includes(null) || credits.includes(null)) return true
+      const sum = (values: Array<bigint | null>) => values.reduce<bigint>((total, value) => total + (value ?? 0n), 0n)
+      return sum(debits) === sum(credits)
     },
     {
       message: 'Journal entry is not balanced: total debits must equal total credits.',
@@ -159,14 +170,6 @@ export type PostJournalEntryInput = z.infer<typeof postJournalEntrySchema>
 // Every business-rule message carries `params.i18nKey` (translated by the
 // route, same convention as `postJournalEntrySchema`).
 const MANUAL_ENTRY_MAX_WHOLE_DIGITS = 15
-
-// Object-level refinements still run after a field's own refine failed, so
-// an amount that failed `moneyStringSchema` must not reach `BigInt` (it would
-// throw instead of reporting). Such a line is already reported at its field.
-function minorUnitsIfValid(amount: string | undefined): bigint | null {
-  if (amount === undefined) return 0n
-  return MONEY_PATTERN.test(amount) ? toMinorUnits(amount) : null
-}
 
 const manualEntryDateSchema = z.string().refine((value) => isIsoDate(value), {
   message: 'Use a calendar date in the form YYYY-MM-DD.',

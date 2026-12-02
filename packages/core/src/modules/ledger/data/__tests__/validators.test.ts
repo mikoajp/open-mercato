@@ -59,3 +59,18 @@ describe('validator i18n keys', () => {
     expect(missing).toEqual([])
   })
 })
+
+describe('postJournalEntrySchema with a malformed amount', () => {
+  it.each([['1,00'], ['abc'], ['-5'], ['1e3']])('reports %s as a validation issue instead of throwing', (amount) => {
+    const input = { ...baseEntry, lines: [line('debit', amount), line('credit', '1.00')] }
+    expect(() => postJournalEntrySchema.safeParse(input)).not.toThrow()
+    expect(issueKeys(input)).toContain('ledger.errors.amountInvalidFormat')
+    expect(issueKeys(input)).not.toContain('ledger.errors.journalEntryNotBalanced')
+  })
+
+  it('still reports the balance once every amount is well formed', () => {
+    expect(issueKeys({ ...baseEntry, lines: [line('debit', '1.00'), line('credit', '2.00')] })).toContain(
+      'ledger.errors.journalEntryNotBalanced',
+    )
+  })
+})
