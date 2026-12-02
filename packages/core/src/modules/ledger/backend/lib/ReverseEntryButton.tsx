@@ -144,7 +144,7 @@ export function ReverseEntryButton({ entry, disabledReason, reversalSequenceNumb
   const hint = disabledReason ? disabledHint(disabledReason, reversalSequenceNumber, t) : null
 
   return (
-    <div className="flex flex-col gap-1" data-testid="journal-entry-reverse">
+    <div className="flex flex-col items-start gap-1" data-testid="journal-entry-reverse">
       <Button
         type="button"
         variant="outline"

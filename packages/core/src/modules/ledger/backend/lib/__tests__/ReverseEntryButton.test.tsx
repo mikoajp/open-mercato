@@ -145,4 +145,10 @@ describe('ReverseEntryButton', () => {
     expect(button()).toBeDisabled()
     expect(screen.getByTestId('journal-entry-reverse-hint')).toHaveTextContent(/cannot be reversed/i)
   })
+
+  it('keeps the button at its own width when a hint sits below it', () => {
+    renderButton({ disabledReason: 'already_reversed', reversalSequenceNumber: 13 })
+
+    expect(screen.getByTestId('journal-entry-reverse')).toHaveClass('flex-col', 'items-start')
+  })
 })
