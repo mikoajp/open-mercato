@@ -69,6 +69,8 @@ const COMMAND_GUARD_ALLOWLIST: Record<string, string> = {
     'OSS-only — message action execute (messages.message) enforces the synchronous OSS updated_at floor before the terminal-action claim; the action also has its own actionTaken idempotency guard. Enterprise record_locks migration deferred.',
   'packages/core/src/modules/messages/commands/messages.ts':
     'OSS-only — draft update repeats the route’s updated_at check against the row locked for the write. Enterprise record_locks migration deferred with the route.',
+  'packages/core/src/modules/posting_rules/commands/postingRulesSettings.ts':
+    'OSS-only — posting rules settings (posting_rules.settings) are single-admin config, one row per organization holding the clearing and unallocated-cost accounts, guarded on that row\'s updated_at; OSS floor guards concurrent admin edits. Enterprise record_locks migration deferred.',
   // agent_orchestrator (enterprise) — terminal one-shot state transitions, not
   // collaborative merge-dialog edit surfaces; the synchronous updated_at floor
   // guards the stale-modal race on each. Promoting them to the

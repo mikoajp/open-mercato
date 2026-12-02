@@ -125,6 +125,7 @@ export const enabledModules: ModuleEntry[] = [
   { id: 'ledger', from: '@open-mercato/core' },
   { id: 'sales_invoices_gl_posting', from: '@open-mercato/core' },
   { id: 'journal_entry_line_dimensions', from: '@open-mercato/core' },
+  { id: 'posting_rules', from: '@open-mercato/core' },
   { id: 'planner', from: '@open-mercato/core' },
   { id: 'resources', from: '@open-mercato/core' },
   { id: 'staff', from: '@open-mercato/core' },
