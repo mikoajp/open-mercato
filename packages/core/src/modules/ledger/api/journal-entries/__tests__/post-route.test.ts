@@ -20,16 +20,20 @@ const mockExecute = jest.fn()
 const mockRunRouteMutationGuards = jest.fn()
 const mockRunAfterSuccess = jest.fn()
 const mockReportError = jest.fn()
-const mockFindOne = jest.fn()
+const mockReadLiveBaseCurrencyIds = jest.fn()
 const mockWithIdempotencyKey = jest.fn()
 
 const mockContainer = {
   resolve: jest.fn((token: string) => {
     if (token === 'commandBus') return { execute: mockExecute }
-    if (token === 'em') return { fork: () => ({ findOne: mockFindOne }) }
+    if (token === 'em') return { fork: () => ({ execute: jest.fn() }) }
     return undefined
   }),
 }
+
+jest.mock('@open-mercato/core/modules/currencies/lib/baseCurrencyFence', () => ({
+  readLiveBaseCurrencyIds: (...args: unknown[]) => mockReadLiveBaseCurrencyIds(...args),
+}))
 
 jest.mock('../../../lib/idempotencyHttp', () => ({
   withIdempotencyKey: (req: Request, options: { operation: string; handle: (request: Request) => Promise<Response> }) =>
@@ -124,7 +128,7 @@ describe('POST /api/ledger/journal-entries', () => {
     mockGetAuthFromRequest.mockResolvedValue({ sub: 'user-1', tenantId: TENANT_ID, orgId: HOME_ORG_ID })
     mockResolveOrganizationScope.mockResolvedValue({ tenantId: TENANT_ID, selectedId: ORG_ID, filterIds: [ORG_ID], allowedIds: null })
     mockRunRouteMutationGuards.mockResolvedValue({ ok: true, runAfterSuccess: mockRunAfterSuccess })
-    mockFindOne.mockResolvedValue({ id: BASE_CURRENCY_ID })
+    mockReadLiveBaseCurrencyIds.mockResolvedValue([BASE_CURRENCY_ID])
     mockExecute.mockResolvedValue({ result: { journalEntryId: ENTRY_ID, sequenceNumber: 7, lines: [] } })
     mockWithIdempotencyKey.mockImplementation((req: Request, options: { handle: (request: Request) => Promise<Response> }) =>
       options.handle(req),
@@ -161,7 +165,7 @@ describe('POST /api/ledger/journal-entries', () => {
 
     expect(executedInput().organizationId).toBe(ORG_ID)
     expect(executedCtx().selectedOrganizationId).toBe(ORG_ID)
-    expect(mockFindOne).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ organizationId: ORG_ID, tenantId: TENANT_ID, isBase: true }))
+    expect(mockReadLiveBaseCurrencyIds).toHaveBeenCalledWith(expect.anything(), { organizationId: ORG_ID, tenantId: TENANT_ID })
     expect(mockRunRouteMutationGuards).toHaveBeenCalledWith(
       expect.objectContaining({ auth: expect.objectContaining({ organizationId: ORG_ID }) }),
     )
@@ -223,12 +227,7 @@ describe('POST /api/ledger/journal-entries', () => {
     await route.POST(buildRequest())
 
     expect(executedInput().currencyId).toBe(BASE_CURRENCY_ID)
-    expect(mockFindOne).toHaveBeenCalledWith(expect.anything(), {
-      isBase: true,
-      organizationId: ORG_ID,
-      tenantId: TENANT_ID,
-      deletedAt: null,
-    })
+    expect(mockReadLiveBaseCurrencyIds).toHaveBeenCalledWith(expect.anything(), { organizationId: ORG_ID, tenantId: TENANT_ID })
   })
 
   it('refuses a client-supplied currency, rate or type instead of posting in it', async () => {
@@ -244,7 +243,7 @@ describe('POST /api/ledger/journal-entries', () => {
   })
 
   it('answers 422 when the organization has no base currency', async () => {
-    mockFindOne.mockResolvedValue(null)
+    mockReadLiveBaseCurrencyIds.mockResolvedValue([])
 
     const response = await route.POST(buildRequest())
 
@@ -252,6 +251,15 @@ describe('POST /api/ledger/journal-entries', () => {
     await expect(response.json()).resolves.toEqual({
       error: 'No base currency is configured for this organization, so a journal entry cannot be posted.',
     })
+    expect(mockExecute).not.toHaveBeenCalled()
+  })
+
+  it('refuses instead of picking one when the organization has two live base currencies', async () => {
+    mockReadLiveBaseCurrencyIds.mockResolvedValue([BASE_CURRENCY_ID, HOME_ORG_ID])
+
+    const response = await route.POST(buildRequest())
+
+    expect(response.status).toBe(422)
     expect(mockExecute).not.toHaveBeenCalled()
   })
 
@@ -321,7 +329,7 @@ describe('POST /api/ledger/journal-entries — Idempotency-Key wiring', () => {
     mockGetAuthFromRequest.mockResolvedValue({ sub: 'user-1', tenantId: TENANT_ID, orgId: HOME_ORG_ID })
     mockResolveOrganizationScope.mockResolvedValue({ tenantId: TENANT_ID, selectedId: ORG_ID, filterIds: [ORG_ID], allowedIds: null })
     mockRunRouteMutationGuards.mockResolvedValue({ ok: true, runAfterSuccess: mockRunAfterSuccess })
-    mockFindOne.mockResolvedValue({ id: BASE_CURRENCY_ID })
+    mockReadLiveBaseCurrencyIds.mockResolvedValue([BASE_CURRENCY_ID])
     mockExecute.mockResolvedValue({ result: { journalEntryId: ENTRY_ID, sequenceNumber: 7, lines: [] } })
   })
 

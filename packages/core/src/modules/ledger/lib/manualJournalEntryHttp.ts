@@ -33,7 +33,7 @@ import { runRouteMutationGuards } from '@open-mercato/shared/lib/crud/route-muta
 import { resolveTranslations } from '@open-mercato/shared/lib/i18n/server'
 import { createLogger } from '@open-mercato/shared/lib/logger'
 import { getTelemetryRuntime } from '@open-mercato/shared/lib/telemetry/runtime'
-import { Currency } from '@open-mercato/core/modules/currencies/data/entities'
+import { readLiveBaseCurrencyIds } from '@open-mercato/core/modules/currencies/lib/baseCurrencyFence'
 import { manualJournalEntryRequestSchema, type ManualJournalEntryRequest, type PostJournalEntryInput } from '../data/validators'
 import type { PostJournalEntryResult } from '../commands/postJournalEntry'
 import { withIdempotencyKey } from './idempotencyHttp'
@@ -128,13 +128,8 @@ async function readJsonBody(request: Request): Promise<{ ok: true; value: unknow
 
 async function resolveBaseCurrencyId(container: Container, scope: { organizationId: string; tenantId: string }): Promise<string | null> {
   const em = (container.resolve('em') as EntityManager).fork()
-  const baseCurrency = await em.findOne(Currency, {
-    isBase: true,
-    organizationId: scope.organizationId,
-    tenantId: scope.tenantId,
-    deletedAt: null,
-  })
-  return baseCurrency?.id ?? null
+  const live = await readLiveBaseCurrencyIds(em, scope)
+  return live.length === 1 ? live[0] : null
 }
 
 type ScopedRequest = {
