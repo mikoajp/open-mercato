@@ -69,6 +69,16 @@ describe('POST /api/ledger/journal-entries/:id/reverse', () => {
     expect(openApi.methods.POST?.responses?.[0]?.status).toBe(201)
   })
 
+  it('documents every error code the route can send', () => {
+    const documented = (openApi.methods.POST?.errors ?? []).map((error) => error.description).join(' ')
+    for (const code of [
+      'invalid_input', 'reversal_date_before_original', 'journal_entry_not_found', 'journal_entry_already_reversed',
+      'cannot_reverse_reversal', 'organization_required', 'fiscal_period_locked', 'no_fiscal_period', 'reversal_rejected',
+    ]) {
+      expect(documented).toContain(code)
+    }
+  })
+
   it('reverses in the selected organization on the database UTC day, not in the home organization', async () => {
     const response = await call()
 
