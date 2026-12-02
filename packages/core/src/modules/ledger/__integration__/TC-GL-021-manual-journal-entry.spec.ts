@@ -1,0 +1,247 @@
+import { randomUUID } from 'node:crypto';
+import { expect, test, type APIRequestContext } from '@playwright/test';
+import { apiRequest, getAuthToken } from '@open-mercato/core/helpers/integration/api';
+import {
+  createOrganizationFixture,
+  createRoleFixture,
+  createUserFixture,
+  deleteOrganizationIfExists,
+  deleteRoleIfExists,
+  deleteUserIfExists,
+  setRoleAclFeatures,
+} from '@open-mercato/core/helpers/integration/authFixtures';
+import { withClient } from '@open-mercato/core/helpers/integration/dbFixtures';
+import { deleteGeneralEntityIfExists, getTokenContext, readJsonSafe } from '@open-mercato/core/helpers/integration/generalFixtures';
+import { deleteCurrenciesEntityIfExists, generateUniqueCurrencyCode } from '@open-mercato/core/helpers/integration/currenciesFixtures';
+import {
+  createAccountFixture,
+  createAccountTypeFixture,
+  createFiscalPeriodFixture,
+  mintLedgerIdempotencyKey,
+} from '@open-mercato/core/helpers/integration/ledgerFixtures';
+
+/**
+ * TC-GL-021: manual journal entry, `POST /api/ledger/journal-entries`
+ * (MVP "post immediately" form; plan: manual-entry-plan.md).
+ *
+ * API smoke against a real database and server:
+ * - a valid entry is posted by ledger.postJournalEntry (201, entry readable back,
+ *   type NORMAL, base currency of the selected organization);
+ * - a real user without ledger.entries.post gets 403 (and still reads with view);
+ * - "All organizations" selected is 422 and posts nothing;
+ * - an unbalanced entry is 400 with translated per-field details and posts nothing;
+ * - the same Idempotency-Key twice (concurrently, then once more) posts one
+ *   entry and returns the same body, the repeats with `Idempotency-Replayed: true`;
+ * - a keyless post still works (keys are optional until the organization's cutover);
+ * - a locked period is 422; refusals do not burn sequence numbers.
+ */
+
+type PostBody = {
+  journalEntryId?: string;
+  sequenceNumber?: number;
+  error?: string;
+  details?: Array<{ path: Array<string | number>; message: string }>;
+};
+
+type EntryRow = {
+  id: string;
+  sequenceNumber: number;
+  type: string;
+  currencyId: string;
+  description: string;
+  operationDate: string;
+  organizationId: string;
+  lines?: Array<{ accountId: string; debit: string; credit: string }>;
+};
+
+const randomSlug = (prefix: string) => `${prefix}-${randomUUID().slice(0, 8)}`;
+
+async function createTenant(request: APIRequestContext, token: string, name: string): Promise<string> {
+  const response = await apiRequest(request, 'POST', '/api/directory/tenants', { token, data: { name } });
+  const body = await readJsonSafe<{ id?: string }>(response);
+  expect(response.status(), 'POST /api/directory/tenants should return 201').toBe(201);
+  return body?.id as string;
+}
+
+function scopedHeaders(scope: { tenantId: string; organizationId: string }): Record<string, string> {
+  return {
+    Cookie: `om_selected_tenant=${encodeURIComponent(scope.tenantId)}; om_selected_org=${encodeURIComponent(scope.organizationId)}`,
+  };
+}
+
+test.describe('TC-GL-021: manual journal entry (POST /api/ledger/journal-entries)', () => {
+  test('a real user without ledger.entries.post gets 403 and still reads entries', async ({ request }) => {
+    const adminToken = await getAuthToken(request, 'admin');
+    const { organizationId, tenantId } = getTokenContext(adminToken);
+    let roleId: string | null = null;
+    let userId: string | null = null;
+    try {
+      roleId = await createRoleFixture(request, adminToken, { name: randomSlug('QA-GL-021-view-only'), tenantId });
+      await setRoleAclFeatures(request, adminToken, { roleId, features: ['ledger.entries.view'] });
+      const email = `qa-gl-021-${randomUUID().slice(0, 8)}@acme.com`;
+      userId = await createUserFixture(request, adminToken, { email, password: 'QaValid1!Pass', organizationId, roles: [roleId] });
+      const viewOnlyToken = await getAuthToken(request, email, 'QaValid1!Pass');
+
+      const post = await apiRequest(request, 'POST', '/api/ledger/journal-entries', {
+        token: viewOnlyToken,
+        data: { operationDate: '2026-11-30', description: 'QA forbidden', lines: [] },
+      });
+      expect(post.status(), 'POST without ledger.entries.post').toBe(403);
+      const list = await apiRequest(request, 'GET', '/api/ledger/journal-entries', { token: viewOnlyToken });
+      expect(list.status(), 'GET with ledger.entries.view').toBe(200);
+    } finally {
+      await deleteUserIfExists(request, adminToken, userId);
+      await deleteRoleIfExists(request, adminToken, roleId);
+    }
+  });
+
+  test('posts, refuses and replays manual entries against the real database', async ({ request }) => {
+    test.setTimeout(120_000);
+    const token = await getAuthToken(request, 'superadmin');
+    const stamp = randomUUID();
+    let tenantId: string | null = null;
+    let organizationId: string | null = null;
+    let currencyId: string | null = null;
+    let accountTypeId: string | null = null;
+    const accountIds: string[] = [];
+    let headers: Record<string, string> = {};
+
+    try {
+      tenantId = await createTenant(request, token, `QA TC-GL-021 Tenant ${stamp}`);
+      organizationId = await createOrganizationFixture(request, token, { name: `QA TC-GL-021 Organization ${stamp}`, tenantId });
+      const scope = { tenantId, organizationId };
+      headers = scopedHeaders(scope);
+
+      const currencyResponse = await apiRequest(request, 'POST', '/api/currencies/currencies', {
+        token,
+        headers,
+        data: { ...scope, code: generateUniqueCurrencyCode(), name: 'QA TC-GL-021 base', isBase: true },
+      });
+      expect(currencyResponse.status(), 'base currency created').toBe(201);
+      currencyId = ((await readJsonSafe<{ id?: string }>(currencyResponse))?.id) as string;
+
+      await createFiscalPeriodFixture(request, token, { ...scope, startDate: '2026-11-01', endDate: '2026-11-30' }, { headers });
+      const lockedPeriodId = await createFiscalPeriodFixture(request, token, { ...scope, startDate: '2026-10-01', endDate: '2026-10-31' }, { headers });
+      const lock = await apiRequest(request, 'POST', `/api/ledger/fiscal-periods/${lockedPeriodId}/lock`, { token, headers });
+      expect(lock.status(), 'October locked').toBe(200);
+
+      accountTypeId = await createAccountTypeFixture(request, token, { ...scope, number: '100', name: 'QA TC-GL-021', normalBalance: 'DEBIT' }, { headers });
+      const cash = await createAccountFixture(request, token, { ...scope, number: '100-1', accountTypeId, description: 'QA cash' }, { headers });
+      const revenue = await createAccountFixture(request, token, { ...scope, number: '100-2', accountTypeId, description: 'QA revenue' }, { headers });
+      accountIds.push(cash, revenue);
+
+      const entryBody = (description: string, credit = '123.45') => ({
+        operationDate: '2026-11-30',
+        documentType: 'PK',
+        documentNumber: `PK/${description}`,
+        description,
+        lines: [
+          { accountId: cash, debit: '123.45' },
+          { accountId: revenue, credit },
+        ],
+      });
+      const post = async (data: unknown, extraHeaders: Record<string, string> = {}, cookieHeaders = headers) => {
+        const response = await apiRequest(request, 'POST', '/api/ledger/journal-entries', {
+          token,
+          headers: { ...cookieHeaders, ...extraHeaders },
+          data,
+        });
+        return {
+          status: response.status(),
+          replayed: response.headers()['idempotency-replayed'] ?? null,
+          body: ((await readJsonSafe<PostBody>(response)) ?? {}) as PostBody,
+        };
+      };
+      const countEntries = () => withClient(async (client) => {
+        const result = await client.query<{ count: string }>(
+          'select count(*)::text as count from journal_entries where tenant_id = $1 and organization_id = $2',
+          [tenantId, organizationId],
+        );
+        return Number(result.rows[0].count);
+      });
+      const readEntry = async (id: string): Promise<EntryRow> => {
+        const response = await apiRequest(request, 'GET', `/api/ledger/journal-entries?id=${encodeURIComponent(id)}`, { token, headers });
+        expect(response.status()).toBe(200);
+        const body = (await readJsonSafe<{ items?: EntryRow[] }>(response)) ?? {};
+        return (body.items ?? [])[0] as EntryRow;
+      };
+
+      // 1. A valid keyless entry.
+      const keyless = await post(entryBody('keyless'));
+      expect(keyless.status, JSON.stringify(keyless.body)).toBe(201);
+      expect(keyless.body.sequenceNumber).toBe(1);
+      const posted = await readEntry(keyless.body.journalEntryId as string);
+      expect(posted).toMatchObject({
+        type: 'NORMAL',
+        currencyId,
+        description: 'keyless',
+        operationDate: '2026-11-30',
+        organizationId,
+      });
+      expect(posted.lines?.map((line) => [line.accountId, Number(line.debit), Number(line.credit)])).toEqual(
+        expect.arrayContaining([[cash, 123.45, 0], [revenue, 0, 123.45]]),
+      );
+      expect(await countEntries()).toBe(1);
+
+      // 2. "All organizations" selected: 422, nothing posted (with and without a key).
+      const allOrganizations = { Cookie: `om_selected_tenant=${encodeURIComponent(tenantId)}; om_selected_org=__all__` };
+      const refusedAll = await post(entryBody('all organizations'), {}, allOrganizations);
+      expect(refusedAll.status).toBe(422);
+      expect(refusedAll.body.error).toBeTruthy();
+      const refusedAllKeyed = await post(entryBody('all organizations'), { 'Idempotency-Key': await mintLedgerIdempotencyKey(request, token, headers) }, allOrganizations);
+      expect(refusedAllKeyed.status).toBe(422);
+      expect(await countEntries()).toBe(1);
+
+      // 3. Unbalanced: 400 with translated details at `lines`, nothing posted.
+      const unbalanced = await post(entryBody('unbalanced', '123.44'));
+      expect(unbalanced.status).toBe(400);
+      expect(unbalanced.body.details).toEqual(
+        expect.arrayContaining([expect.objectContaining({ path: ['lines'], message: expect.any(String) })]),
+      );
+      expect(await countEntries()).toBe(1);
+
+      // 4. A client-chosen currency is refused, not silently used or ignored.
+      const withCurrency = await post({ ...entryBody('client currency'), currencyId });
+      expect(withCurrency.status).toBe(400);
+
+      // 5. A locked period: 422, no number burned.
+      const locked = await post({ ...entryBody('locked'), operationDate: '2026-10-31' });
+      expect(locked.status).toBe(422);
+      expect(await countEntries()).toBe(1);
+
+      // 6. The same Idempotency-Key, concurrently and then once more: one entry, the same body.
+      const key = await mintLedgerIdempotencyKey(request, token, headers);
+      const [first, second] = await Promise.all([
+        post(entryBody('idempotent'), { 'Idempotency-Key': key }),
+        post(entryBody('idempotent'), { 'Idempotency-Key': key }),
+      ]);
+      expect([first.status, second.status]).toEqual([201, 201]);
+      expect(second.body).toEqual(first.body);
+      expect([first.replayed, second.replayed].filter((value) => value === 'true')).toHaveLength(1);
+      const third = await post(entryBody('idempotent'), { 'Idempotency-Key': key });
+      expect(third).toMatchObject({ status: 201, replayed: 'true', body: first.body });
+      expect(await countEntries()).toBe(2);
+      expect(first.body.sequenceNumber, 'refusals above burned no sequence number').toBe(2);
+
+      // The same key with another body is a mismatch, not a second entry.
+      const mismatch = await post(entryBody('idempotent other'), { 'Idempotency-Key': key });
+      expect(mismatch.status).toBe(422);
+      expect(mismatch.body.error).toBe('idempotency_key_mismatch');
+      expect(await countEntries()).toBe(2);
+
+      // 7. Another keyless post still works and takes the next number.
+      const keylessAgain = await post(entryBody('keyless again'));
+      expect(keylessAgain.status).toBe(201);
+      expect(keylessAgain.body.sequenceNumber).toBe(3);
+      expect(await countEntries()).toBe(3);
+    } finally {
+      for (const accountId of accountIds) {
+        await deleteGeneralEntityIfExists(request, token, '/api/ledger/accounts', accountId, { headers }).catch(() => undefined);
+      }
+      await deleteGeneralEntityIfExists(request, token, '/api/ledger/account-types', accountTypeId, { headers }).catch(() => undefined);
+      await deleteCurrenciesEntityIfExists(request, token, '/api/currencies/currencies', currencyId, { headers }).catch(() => undefined);
+      await deleteOrganizationIfExists(request, token, organizationId);
+      await deleteGeneralEntityIfExists(request, token, '/api/directory/tenants', tenantId);
+    }
+  });
+});
