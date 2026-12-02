@@ -46,6 +46,8 @@ function createFakeServer(overrides = {}) {
     entries: [],
     receipts: {},
     trackARoute: true,
+    importStatus: 200,
+    importKeys: [],
     tokenOrgId: ORG,
     requests: [],
     cliCalls: [],
@@ -99,7 +101,15 @@ function createFakeServer(overrides = {}) {
     if (pathname === '/api/ledger/idempotency') return json(200, { epoch: '3', issueDate: '2026-12-02', keyRequired: state.keyRequired })
     if (pathname === '/api/ledger/accounts') {
       const search = query.get('search')
-      return json(200, { items: Object.entries(state.accounts).filter(([number]) => number.includes(search)).map(([number, id]) => ({ id, number })), totalPages: 1 })
+      const items = Object.entries(state.accounts).filter(([number]) => !search || number.includes(search)).map(([number, id]) => ({ id, number }))
+      return json(200, { items: items.slice(0, Number(query.get('pageSize') ?? 50)), total: items.length, totalPages: 1 })
+    }
+    if (pathname === '/api/ledger/accounts/import-default-chart-of-accounts') {
+      if (state.importStatus !== 200) return json(state.importStatus, { error: 'import failed' })
+      if (Object.keys(state.accounts).length) return json(409, { error: 'chart not empty' })
+      state.importKeys.push(init.headers['Idempotency-Key'])
+      for (const number of [...Object.values(ACCOUNT_NUMBERS), '010-1']) state.accounts[number] = nextId()
+      return json(200, { ok: true, createdAccountTypeCount: 9, createdAccountCount: Object.keys(state.accounts).length })
     }
     if (/^\/api\/ledger\/accounts\/[^/]+\/balance$/.test(pathname)) {
       if (!state.keyRequired) return json(503, { error: 'reporting_not_activated', message: 'x' })
@@ -162,7 +172,7 @@ function createFakeServer(overrides = {}) {
 }
 
 function options(extra = {}) {
-  return { baseUrl: 'http://demo.test', tenantId: TENANT, organizationId: ORG, mode: 'apply', unlockDecember: false, roles: ['admin'], eurInvoice: true, appDir: null, ...extra }
+  return { baseUrl: 'http://demo.test', tenantId: TENANT, organizationId: ORG, mode: 'apply', unlockDecember: false, roles: ['admin'], eurInvoice: true, importChart: true, appDir: null, ...extra }
 }
 
 async function run(server, extra = {}, today = '2026-12-02') {
@@ -352,13 +362,61 @@ test('PLN present but not the base currency is a conflict', async () => {
   assert.equal(statusOf(outcome, 'base currency PLN'), 'conflict')
 })
 
-test('missing chart accounts are a conflict and the dependent steps are skipped', async () => {
-  const server = createFakeServer({ accounts: {} })
+test('a non-empty chart without the demo accounts is a conflict and the dependent steps are skipped', async () => {
+  const server = createFakeServer({ accounts: { '010-1': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' } })
   const outcome = await run(server)
   assert.equal(statusOf(outcome, 'chart of accounts (demo numbers)'), 'conflict')
   assert.equal(statusOf(outcome, 'AR posting settings'), 'skipped')
   assert.equal(statusOf(outcome, 'manual entry DEMO-PK-001'), 'skipped')
   assert.equal(outcome.exitCode, 1)
+})
+
+test('an organization without accounts gets the default chart through the import route, with a key', async () => {
+  const server = createFakeServer({ accounts: {} })
+  const outcome = await run(server)
+  assert.equal(statusOf(outcome, 'default chart of accounts import'), 'created')
+  assert.equal(statusOf(outcome, 'chart of accounts (demo numbers)'), 'exists')
+  assert.equal(outcome.exitCode, 0, outcome.output)
+  assert.equal(server.state.importKeys.length, 1)
+  assert.match(server.state.importKeys[0], SERVER_KEY_PATTERN)
+  assert.equal(server.state.entries.length, 3)
+  const rerun = await run(server)
+  assert.equal(statusOf(rerun, 'default chart of accounts import'), 'skipped')
+  assert.equal(server.state.importKeys.length, 1)
+})
+
+test('an organization with accounts skips the import without calling it', async () => {
+  const server = createFakeServer()
+  const outcome = await run(server)
+  assert.equal(statusOf(outcome, 'default chart of accounts import'), 'skipped')
+  assert.ok(!server.state.requests.some((request) => request.pathname.endsWith('/import-default-chart-of-accounts')))
+})
+
+test('a refused import is a conflict with exit code 1', async () => {
+  const server = createFakeServer({ accounts: {}, importStatus: 500 })
+  const outcome = await run(server)
+  assert.equal(statusOf(outcome, 'default chart of accounts import'), 'conflict')
+  assert.equal(outcome.exitCode, 1)
+})
+
+test('--no-import-chart leaves an empty chart alone and reports the missing accounts', async () => {
+  const server = createFakeServer({ accounts: {} })
+  const outcome = await run(server, { importChart: false })
+  assert.equal(statusOf(outcome, 'default chart of accounts import'), 'skipped')
+  assert.equal(statusOf(outcome, 'chart of accounts (demo numbers)'), 'conflict')
+  assert.ok(!server.state.requests.some((request) => request.pathname.endsWith('/import-default-chart-of-accounts')))
+})
+
+test('dry-run and check plan the import for an empty chart without a conflict and without writing', async () => {
+  const dry = createFakeServer({ accounts: {} })
+  const planned = await run(dry, { mode: 'dry-run' })
+  assert.equal(statusOf(planned, 'default chart of accounts import'), 'planned')
+  assert.equal(statusOf(planned, 'chart of accounts (demo numbers)'), 'planned')
+  assert.equal(planned.counts.conflict ?? 0, 0, planned.output)
+  assert.equal(writes(dry).length, 0)
+  const checked = await run(createFakeServer({ accounts: {} }), { mode: 'check' })
+  assert.equal(statusOf(checked, 'default chart of accounts import'), 'missing')
+  assert.equal(checked.exitCode, 1)
 })
 
 test('before December 2026 no demo date exists, so invoices and entries are conflicts', async () => {
@@ -426,6 +484,8 @@ test('invoice body totals add up and carry the scope', () => {
 
 test('argument parsing and credentials', () => {
   const parsed = parseArgs(['--base-url', 'http://localhost:3921/', '--tenant', TENANT, '--org', ORG, '--check', '--roles', 'admin, employee'])
+  assert.equal(parsed.importChart, true)
+  assert.equal(parseArgs(['--base-url', 'http://x', '--tenant', TENANT, '--org', ORG, '--no-import-chart']).importChart, false)
   assert.equal(parsed.baseUrl, 'http://localhost:3921')
   assert.equal(parsed.mode, 'check')
   assert.deepEqual(parsed.roles, ['admin', 'employee'])

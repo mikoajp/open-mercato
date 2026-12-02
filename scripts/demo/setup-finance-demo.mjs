@@ -61,6 +61,7 @@ export function parseArgs(argv) {
     unlockDecember: false,
     roles: ['admin'],
     eurInvoice: true,
+    importChart: true,
     appDir: null,
   }
   const takeValue = (index, name) => {
@@ -103,6 +104,9 @@ export function parseArgs(argv) {
       case '--no-eur-invoice':
         options.eurInvoice = false
         break
+      case '--no-import-chart':
+        options.importChart = false
+        break
       case '--help':
       case '-h':
         options.mode = 'help'
@@ -121,7 +125,7 @@ export function parseArgs(argv) {
 
 export const USAGE = [
   'Usage: node scripts/demo/setup-finance-demo.mjs --base-url <url> --tenant <tenantId> --org <organizationId>',
-  '         [--dry-run | --check] [--roles admin,employee] [--unlock-december] [--no-eur-invoice] [--app-dir apps/mercato]',
+  '         [--dry-run | --check] [--roles admin,employee] [--unlock-december] [--no-eur-invoice] [--no-import-chart] [--app-dir apps/mercato]',
   'Credentials: OM_DEMO_EMAIL / OM_DEMO_PASSWORD (or OM_INIT_SUPERADMIN_EMAIL / OM_INIT_SUPERADMIN_PASSWORD).',
 ].join('\n')
 
@@ -418,6 +422,38 @@ async function stepCutover(run, scope) {
     : run.record(step, 'conflict', `idempotency-cutover exited with ${result.code}`)
 }
 
+async function readKeyParameters(run) {
+  if (run.keyParameters) return run.keyParameters
+  const state = await run.api.request('GET', '/api/ledger/idempotency')
+  if (state.status !== 200) return null
+  run.keyParameters = { epoch: state.body.epoch, issueDate: state.body.issueDate }
+  return run.keyParameters
+}
+
+async function stepImportChart(run, scope) {
+  const step = 'default chart of accounts import'
+  if (!run.importChart) return run.record(step, 'skipped', '--no-import-chart')
+  const listed = await run.api.request('GET', `/api/ledger/accounts?${new URLSearchParams({ page: '1', pageSize: '1' })}`)
+  if (listed.status !== 200) return run.record(step, 'conflict', `cannot list accounts (HTTP ${listed.status})`)
+  const hasAccounts = Number(listed.body?.total ?? 0) > 0 || (listed.body?.items ?? []).length > 0
+  if (hasAccounts) return run.record(step, 'skipped', 'the organization already has accounts')
+  if (run.missing(step, 'no accounts; would import the default chart of accounts')) {
+    run.chartImportPending = true
+    return
+  }
+  const keyParameters = await readKeyParameters(run)
+  if (!keyParameters) return run.record(step, 'conflict', 'cannot read the idempotency key parameters')
+  const key = deterministicIdempotencyKey({ ...keyParameters, tenantId: scope.tenantId, organizationId: scope.organizationId, marker: 'import-default-chart-of-accounts' })
+  const imported = await run.api.request('POST', '/api/ledger/accounts/import-default-chart-of-accounts', {
+    headers: { 'Idempotency-Key': key },
+    body: {},
+  })
+  if (imported.status !== 200) {
+    return run.record(step, 'conflict', `import refused (HTTP ${imported.status}${imported.body?.error ? ` ${imported.body.error}` : ''})`)
+  }
+  return run.record(step, 'created', `${imported.body?.createdAccountCount ?? '?'} accounts, ${imported.body?.createdAccountTypeCount ?? '?'} account types`)
+}
+
 async function stepAccounts(run) {
   const step = 'chart of accounts (demo numbers)'
   const found = {}
@@ -428,8 +464,12 @@ async function stepAccounts(run) {
   }
   const absent = Object.entries(ACCOUNT_NUMBERS).filter(([role]) => !found[role]).map(([, number]) => number)
   run.accounts = found
+  if (absent.length && run.chartImportPending) {
+    run.missing(step, 'the accounts come with the default chart import')
+    return
+  }
   if (absent.length) {
-    return run.record(step, 'conflict', `missing ${absent.join(', ')}; import the default chart of accounts first (button on the empty chart)`)
+    return run.record(step, 'conflict', `missing ${absent.join(', ')}; the default chart is imported only into an empty chart of accounts (or was turned off with --no-import-chart)`)
   }
   return run.record(step, 'exists', Object.values(ACCOUNT_NUMBERS).join(', '))
 }
@@ -599,13 +639,10 @@ async function stepManualEntries(run, scope, today) {
       continue
     }
     if (run.missing(step, `would post on ${operationDate}`)) continue
+    keyParameters = keyParameters ?? (await readKeyParameters(run))
     if (!keyParameters) {
-      const state = await run.api.request('GET', '/api/ledger/idempotency')
-      if (state.status !== 200) {
-        run.record(step, 'conflict', `cannot read the idempotency key parameters (HTTP ${state.status})`)
-        continue
-      }
-      keyParameters = { epoch: state.body.epoch, issueDate: state.body.issueDate }
+      run.record(step, 'conflict', 'cannot read the idempotency key parameters')
+      continue
     }
     const key = deterministicIdempotencyKey({ ...keyParameters, tenantId: scope.tenantId, organizationId: scope.organizationId, marker: entry.number })
     const posted = await run.api.request('POST', '/api/ledger/journal-entries', {
@@ -645,12 +682,14 @@ export async function runSetup({ options, credentials, fetchImpl, runCli, log, t
   run.roles = options.roles
   run.unlockDecember = options.unlockDecember
   run.eurInvoice = options.eurInvoice
+  run.importChart = options.importChart
   log(`mode: ${options.mode}; organization ${scope.organizationId}; today (UTC) ${today}`)
   await api.login(credentials)
   await stepRoleFeatures(run, scope)
   await stepDecemberPeriod(run)
   await stepBaseCurrency(run, scope)
   await stepCutover(run, scope)
+  await stepImportChart(run, scope)
   await stepAccounts(run)
   await stepAttest(run, scope, today)
   await stepArSettings(run)
