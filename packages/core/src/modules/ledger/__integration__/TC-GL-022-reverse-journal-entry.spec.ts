@@ -32,8 +32,9 @@ import {
  * organization_required under "All organizations", 403 without
  * ledger.entries.post.
  *
- * "Today" is the database UTC day; the spec derives the same day from the
- * runner's UTC clock, so a run that straddles UTC midnight can fail.
+ * The reversal date is the database UTC day. The spec reads it from the
+ * response and checks it lies between the runner's UTC day before and after
+ * the call; the fiscal period spans three months around that day.
  *
  * Entries are append-only and have no DELETE route, so the throwaway tenant's
  * posted rows stay behind; the organizations and tenant are deleted.
@@ -74,15 +75,23 @@ function scopedHeaders(scope: { tenantId: string; organizationId: string }): Rec
   };
 }
 
-function currentUtcMonth(): { today: string; startDate: string; endDate: string } {
+function utcDay(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+/**
+ * A period from the first day of the previous UTC month to the last day of
+ * the next one, so it covers the database's current day whatever the
+ * runner's clock says.
+ */
+function periodAroundToday(): { startDate: string; endDate: string } {
   const now = new Date();
   const year = now.getUTCFullYear();
   const month = now.getUTCMonth();
   const iso = (date: Date) => date.toISOString().slice(0, 10);
   return {
-    today: iso(now),
-    startDate: iso(new Date(Date.UTC(year, month, 1))),
-    endDate: iso(new Date(Date.UTC(year, month + 1, 0))),
+    startDate: iso(new Date(Date.UTC(year, month - 1, 1))),
+    endDate: iso(new Date(Date.UTC(year, month + 2, 0))),
   };
 }
 
@@ -90,7 +99,7 @@ test.describe('TC-GL-022: reverse a journal entry', () => {
   test('reverses once, on today, in the selected organization, and refuses everything else', async ({ request }) => {
     const token = await getAuthToken(request, 'superadmin');
     const stamp = randomUUID();
-    const month = currentUtcMonth();
+    const period = periodAroundToday();
     let tenantId: string | null = null;
     let organizationId: string | null = null;
     let otherOrganizationId: string | null = null;
@@ -144,7 +153,7 @@ test.describe('TC-GL-022: reverse a journal entry', () => {
 
       const entryId = await seedJournalEntryInDb({
         organizationId, tenantId, currencyId,
-        operationDate: month.startDate,
+        operationDate: period.startDate,
         lines: [
           { accountId: cashId, debit: '120.5000', credit: '0' },
           { accountId: equityId, debit: '0', credit: '120.5000' },
@@ -171,7 +180,7 @@ test.describe('TC-GL-022: reverse a journal entry', () => {
 
       // Today's period is locked.
       const periodId = await createFiscalPeriodFixture(
-        request, token, { ...scope, startDate: month.startDate, endDate: month.endDate }, { headers },
+        request, token, { ...scope, ...period }, { headers },
       );
       const lock = await apiRequest(request, 'POST', `/api/ledger/fiscal-periods/${periodId}/lock`, { token, headers });
       expect(lock.status(), 'lock today\'s period').toBe(200);
@@ -212,11 +221,15 @@ test.describe('TC-GL-022: reverse a journal entry', () => {
       const forbidden = await reverse(entryId, { requestToken: viewerToken, requestHeaders: {} });
       expect(forbidden.status).toBe(403);
 
-      // The reversal: 201, dated today, every line inverted, the original unchanged.
+      // The reversal: 201, dated on the database day, every line inverted.
+      const dayBefore = utcDay();
       const reversed = await reverse(entryId, { data: { description: 'QA TC-GL-022 correction' } });
+      const dayAfter = utcDay();
       expect(reversed.status).toBe(201);
       expect(reversed.body.reversedEntryId).toBe(entryId);
-      expect(reversed.body.operationDate).toBe(month.today);
+      const reversalDate = reversed.body.operationDate as string;
+      expect(reversalDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(reversalDate >= dayBefore && reversalDate <= dayAfter, `reversal date ${reversalDate} within [${dayBefore}, ${dayAfter}]`).toBeTruthy();
       const reversalId = reversed.body.journalEntryId as string;
       expect(typeof reversalId).toBe('string');
 
