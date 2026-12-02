@@ -129,7 +129,8 @@ export default function CreateManualJournalEntryPage() {
   const locale = useLocale()
   const router = useRouter()
   const { payload } = useBackendChrome()
-  const canPost = hasFeature(payload?.grantedFeatures, 'ledger.entries.post')
+  const canPost =
+    hasFeature(payload?.grantedFeatures, 'ledger.entries.post') && hasFeature(payload?.grantedFeatures, 'ledger.accounts.view')
   const canReadCurrencies = hasFeature(payload?.grantedFeatures, 'currencies.view')
   const organizationId = useSelectedOrganizationId()
   const organizationName = payload?.currentOrganization?.name ?? ''
@@ -265,7 +266,7 @@ export default function CreateManualJournalEntryPage() {
           <Alert status="warning" data-testid="ledger-manual-entry-forbidden">
             <AlertTitle>{t('ledger.journal_entries.create.forbidden.title', 'You cannot post journal entries')}</AlertTitle>
             <AlertDescription>
-              {t('ledger.journal_entries.create.forbidden.description', 'Posting requires the “Post and reverse journal entries” permission.')}
+              {t('ledger.journal_entries.create.forbidden.description', 'Posting requires the “Post and reverse journal entries” and “View chart of accounts” permissions.')}
             </AlertDescription>
           </Alert>
         </PageBody>

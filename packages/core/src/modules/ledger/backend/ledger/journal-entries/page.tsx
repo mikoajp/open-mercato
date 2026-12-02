@@ -79,7 +79,8 @@ export default function JournalEntriesPage() {
   const scopeVersion = useOrganizationScopeVersion()
   const organizationId = useSelectedOrganizationId()
   const { payload } = useBackendChrome()
-  const canPost = hasFeature(payload?.grantedFeatures, 'ledger.entries.post')
+  const canPost =
+    hasFeature(payload?.grantedFeatures, 'ledger.entries.post') && hasFeature(payload?.grantedFeatures, 'ledger.accounts.view')
 
   React.useEffect(() => {
     if (organizationId === undefined) return

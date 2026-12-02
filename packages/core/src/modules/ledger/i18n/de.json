@@ -259,7 +259,7 @@
   "ledger.journal_entries.create.field.documentType": "Belegart",
   "ledger.journal_entries.create.field.operationDate": "Buchungsdatum",
   "ledger.journal_entries.create.flash.posted": "Buchungssatz Nr. {{number}} gebucht",
-  "ledger.journal_entries.create.forbidden.description": "Zum Buchen ist die Berechtigung „Buchungssätze buchen und stornieren“ erforderlich.",
+  "ledger.journal_entries.create.forbidden.description": "Zum Buchen sind die Berechtigungen „Buchungssätze buchen und stornieren“ und „Kontenplan anzeigen“ erforderlich.",
   "ledger.journal_entries.create.forbidden.title": "Sie können keine Buchungssätze buchen",
   "ledger.journal_entries.create.idempotency.failed": "Der Buchungssatz konnte nicht sicher gesendet werden. Laden Sie die Seite neu und versuchen Sie es erneut.",
   "ledger.journal_entries.create.idempotency.mismatch": "Der Buchungssatz hat sich seit dem letzten Versuch geändert. Buchen Sie ihn erneut.",

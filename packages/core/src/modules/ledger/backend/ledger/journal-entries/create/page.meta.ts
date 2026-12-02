@@ -1,6 +1,6 @@
 export const metadata = {
   requireAuth: true,
-  requireFeatures: ['ledger.entries.post'],
+  requireFeatures: ['ledger.entries.post', 'ledger.accounts.view'],
   pageTitle: 'New Journal Entry',
   pageTitleKey: 'ledger.journal_entries.create.title',
   pageGroup: 'General Ledger',

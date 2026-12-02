@@ -259,7 +259,7 @@
   "ledger.journal_entries.create.field.documentType": "Document type",
   "ledger.journal_entries.create.field.operationDate": "Operation date",
   "ledger.journal_entries.create.flash.posted": "Journal entry no. {{number}} posted",
-  "ledger.journal_entries.create.forbidden.description": "Posting requires the “Post and reverse journal entries” permission.",
+  "ledger.journal_entries.create.forbidden.description": "Posting requires the “Post and reverse journal entries” and “View chart of accounts” permissions.",
   "ledger.journal_entries.create.forbidden.title": "You cannot post journal entries",
   "ledger.journal_entries.create.idempotency.failed": "The entry could not be sent safely. Reload the page and try again.",
   "ledger.journal_entries.create.idempotency.mismatch": "The entry changed since the previous attempt. Post it again.",

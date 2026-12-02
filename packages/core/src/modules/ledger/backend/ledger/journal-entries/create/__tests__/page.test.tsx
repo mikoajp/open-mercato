@@ -8,7 +8,7 @@ import { renderWithProviders } from '@open-mercato/shared/lib/testing/renderWith
 const apiCallMock = jest.fn()
 const pushMock = jest.fn()
 const flashMock = jest.fn()
-let grantedFeatures: string[] = ['ledger.entries.view', 'ledger.entries.post', 'currencies.view']
+let grantedFeatures: string[] = ['ledger.entries.view', 'ledger.entries.post', 'ledger.accounts.view', 'currencies.view']
 let currentOrganization: { id: string; name: string } | null = { id: 'org-a', name: 'Acme PL' }
 
 jest.mock('next/navigation', () => ({ useRouter: () => ({ push: pushMock }) }))
@@ -94,7 +94,7 @@ function fillBalancedEntry() {
 let postResponse: { ok: boolean; status: number; result: unknown }
 
 beforeEach(() => {
-  grantedFeatures = ['ledger.entries.view', 'ledger.entries.post', 'currencies.view']
+  grantedFeatures = ['ledger.entries.view', 'ledger.entries.post', 'ledger.accounts.view', 'currencies.view']
   currentOrganization = { id: 'org-a', name: 'Acme PL' }
   pushMock.mockReset()
   flashMock.mockReset()
@@ -128,6 +128,19 @@ describe('manual journal entry page', () => {
     expect(screen.queryByTestId('ledger-manual-entry-form')).toBeNull()
   })
 
+  it('renders no form with ledger.entries.post but without ledger.accounts.view, since no account could be chosen', () => {
+    grantedFeatures = ['ledger.entries.view', 'ledger.entries.post']
+    renderWithProviders(<CreateManualJournalEntryPage />)
+    expect(screen.getByTestId('ledger-manual-entry-forbidden')).toBeTruthy()
+    expect(screen.queryByTestId('ledger-manual-entry-form')).toBeNull()
+    expect(apiCallMock).not.toHaveBeenCalled()
+  })
+
+  it('requires both features in the page metadata', async () => {
+    const { metadata } = await import('../page.meta')
+    expect(metadata.requireFeatures).toEqual(['ledger.entries.post', 'ledger.accounts.view'])
+  })
+
   it('names the selected organization and its base currency', async () => {
     renderWithProviders(<CreateManualJournalEntryPage />)
     expect(screen.getByText(/Acme PL/)).toBeTruthy()
@@ -135,7 +148,7 @@ describe('manual journal entry page', () => {
   })
 
   it('does not call the currencies API without currencies.view and still lets the entry be posted', async () => {
-    grantedFeatures = ['ledger.entries.view', 'ledger.entries.post']
+    grantedFeatures = ['ledger.entries.view', 'ledger.entries.post', 'ledger.accounts.view']
     renderWithProviders(<CreateManualJournalEntryPage />)
     fillBalancedEntry()
     expect(screen.getByText('Debit')).toBeTruthy()

@@ -52,8 +52,15 @@ describe('journal entries list: New journal entry', () => {
     expect(lastTable().actions ?? null).toBeNull()
   })
 
-  it('links to the manual entry form with ledger.entries.post', async () => {
+  it('is hidden with ledger.entries.post but without ledger.accounts.view, since no account could be chosen', async () => {
     grantedFeatures = ['ledger.entries.view', 'ledger.entries.post']
+    renderWithProviders(<JournalEntriesPage />)
+    await waitFor(() => expect(tableProps.length).toBeGreaterThan(0))
+    expect(lastTable().actions ?? null).toBeNull()
+  })
+
+  it('links to the manual entry form with ledger.entries.post and ledger.accounts.view', async () => {
+    grantedFeatures = ['ledger.entries.view', 'ledger.entries.post', 'ledger.accounts.view']
     renderWithProviders(<JournalEntriesPage />)
     await waitFor(() => expect(tableProps.length).toBeGreaterThan(0))
     const { container } = render(<>{lastTable().actions}</>)

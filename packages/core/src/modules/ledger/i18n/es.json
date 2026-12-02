@@ -259,7 +259,7 @@
   "ledger.journal_entries.create.field.documentType": "Tipo de documento",
   "ledger.journal_entries.create.field.operationDate": "Fecha de operación",
   "ledger.journal_entries.create.flash.posted": "Asiento n.º {{number}} contabilizado",
-  "ledger.journal_entries.create.forbidden.description": "Contabilizar requiere el permiso «Contabilizar y revertir asientos».",
+  "ledger.journal_entries.create.forbidden.description": "Contabilizar requiere los permisos «Contabilizar y revertir asientos» y «Ver el plan de cuentas».",
   "ledger.journal_entries.create.forbidden.title": "No puede contabilizar asientos",
   "ledger.journal_entries.create.idempotency.failed": "No se pudo enviar el asiento de forma segura. Recargue la página e inténtelo de nuevo.",
   "ledger.journal_entries.create.idempotency.mismatch": "El asiento cambió desde el intento anterior. Contabilícelo de nuevo.",

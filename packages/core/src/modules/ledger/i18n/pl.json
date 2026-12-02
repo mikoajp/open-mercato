@@ -259,7 +259,7 @@
   "ledger.journal_entries.create.field.documentType": "Typ dokumentu",
   "ledger.journal_entries.create.field.operationDate": "Data operacji",
   "ledger.journal_entries.create.flash.posted": "Zaksięgowano zapis nr {{number}}",
-  "ledger.journal_entries.create.forbidden.description": "Księgowanie wymaga uprawnienia „Księguj i storniuj zapisy księgowe”.",
+  "ledger.journal_entries.create.forbidden.description": "Księgowanie wymaga uprawnień „Księguj i storniuj zapisy księgowe” oraz „Przeglądaj plan kont”.",
   "ledger.journal_entries.create.forbidden.title": "Nie możesz księgować zapisów",
   "ledger.journal_entries.create.idempotency.failed": "Nie udało się bezpiecznie wysłać zapisu. Odśwież stronę i spróbuj ponownie.",
   "ledger.journal_entries.create.idempotency.mismatch": "Zapis zmienił się od poprzedniej próby. Zaksięguj go ponownie.",
