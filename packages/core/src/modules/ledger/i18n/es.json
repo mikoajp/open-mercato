@@ -286,6 +286,7 @@
   "ledger.journal_entries.reverse.errors.invalidJson": "El cuerpo de la solicitud no es un JSON válido.",
   "ledger.journal_entries.reverse.errors.organizationRequired": "Selecciona una organización para revertir un asiento contable. Un asiento pertenece a los libros de una sola organización.",
   "ledger.journal_entries.reverse.errors.unknownField": "La solicitud contiene un campo que no se acepta.",
+  "ledger.journal_entries.reverse.errors.valueInvalid": "Este valor no es válido.",
   "ledger.journal_entries.reverse.flash.alreadyReversed": "Este asiento ya estaba revertido. Se muestra la reversión existente.",
   "ledger.journal_entries.reverse.flash.success": "Reversión contabilizada.",
   "ledger.journal_entries.reverse.hints.alreadyReversed": "Este asiento ya ha sido revertido.",

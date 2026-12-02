@@ -286,6 +286,7 @@
   "ledger.journal_entries.reverse.errors.invalidJson": "The request body is not valid JSON.",
   "ledger.journal_entries.reverse.errors.organizationRequired": "Select one organization to reverse a journal entry. An entry belongs to the books of one organization.",
   "ledger.journal_entries.reverse.errors.unknownField": "The request contains a field that is not accepted.",
+  "ledger.journal_entries.reverse.errors.valueInvalid": "This value is not valid.",
   "ledger.journal_entries.reverse.flash.alreadyReversed": "This entry was already reversed. Showing the existing reversal.",
   "ledger.journal_entries.reverse.flash.success": "Reversal posted.",
   "ledger.journal_entries.reverse.hints.alreadyReversed": "This entry has already been reversed.",

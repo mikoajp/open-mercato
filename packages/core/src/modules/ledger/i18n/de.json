@@ -286,6 +286,7 @@
   "ledger.journal_entries.reverse.errors.invalidJson": "Der Anfragetext ist kein gültiges JSON.",
   "ledger.journal_entries.reverse.errors.organizationRequired": "Wählen Sie eine Organisation aus, um einen Buchungssatz zu stornieren. Ein Buchungssatz gehört zu den Büchern einer Organisation.",
   "ledger.journal_entries.reverse.errors.unknownField": "Die Anfrage enthält ein Feld, das nicht akzeptiert wird.",
+  "ledger.journal_entries.reverse.errors.valueInvalid": "Dieser Wert ist ungültig.",
   "ledger.journal_entries.reverse.flash.alreadyReversed": "Diese Buchung wurde bereits storniert. Die vorhandene Stornobuchung wird angezeigt.",
   "ledger.journal_entries.reverse.flash.success": "Stornobuchung gebucht.",
   "ledger.journal_entries.reverse.hints.alreadyReversed": "Diese Buchung wurde bereits storniert.",

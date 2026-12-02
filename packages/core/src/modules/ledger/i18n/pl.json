@@ -286,6 +286,7 @@
   "ledger.journal_entries.reverse.errors.invalidJson": "Treść żądania nie jest poprawnym JSON-em.",
   "ledger.journal_entries.reverse.errors.organizationRequired": "Wybierz jedną organizację, aby zastornować zapis. Zapis należy do ksiąg jednej organizacji.",
   "ledger.journal_entries.reverse.errors.unknownField": "Żądanie zawiera pole, które nie jest akceptowane.",
+  "ledger.journal_entries.reverse.errors.valueInvalid": "Ta wartość jest nieprawidłowa.",
   "ledger.journal_entries.reverse.flash.alreadyReversed": "Ten zapis został już stornowany. Pokazuję istniejące storno.",
   "ledger.journal_entries.reverse.flash.success": "Storno zostało zaksięgowane.",
   "ledger.journal_entries.reverse.hints.alreadyReversed": "Ten zapis został już stornowany.",

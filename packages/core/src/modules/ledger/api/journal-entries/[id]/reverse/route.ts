@@ -71,9 +71,11 @@ function invalidInputResponse(issues: z.core.$ZodIssue[], translate: Translate) 
       }
     }
     const params = (issue as { params?: Record<string, unknown> }).params
-    const key = typeof params?.i18nKey === 'string' ? params.i18nKey : null
-    const fallback = typeof params?.i18nFallback === 'string' ? params.i18nFallback : issue.message
-    return { path: issue.path, message: key ? translate(key, fallback) : issue.message }
+    if (typeof params?.i18nKey === 'string') {
+      const fallback = typeof params.i18nFallback === 'string' ? params.i18nFallback : issue.message
+      return { path: issue.path, message: translate(params.i18nKey, fallback) }
+    }
+    return { path: issue.path, message: translate('ledger.journal_entries.reverse.errors.valueInvalid', 'This value is not valid.') }
   })
   return reportErrorResponse(
     400,

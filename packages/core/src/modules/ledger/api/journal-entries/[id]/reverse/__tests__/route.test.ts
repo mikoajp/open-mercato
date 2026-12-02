@@ -202,6 +202,17 @@ describe('POST /api/ledger/journal-entries/:id/reverse', () => {
     expect((await response.json()).details[0].message).toMatch(/^ledger\.journal_entries\.reverse\.errors\.descriptionLength\|/)
   })
 
+  it('translates a zod issue without its own key instead of sending the raw zod message', async () => {
+    const response = await call({ description: 123 })
+
+    expect(response.status).toBe(400)
+    const detail = (await response.json()).details[0]
+    expect(detail.path).toEqual(['description'])
+    expect(detail.message).toBe('ledger.journal_entries.reverse.errors.valueInvalid|This value is not valid.')
+    expect(detail.message).not.toMatch(/expected/i)
+    expect(mockExecute).not.toHaveBeenCalled()
+  })
+
   it('refuses a body that is not JSON', async () => {
     const response = await call('{not json')
     expect(response.status).toBe(400)

@@ -286,6 +286,7 @@
   "ledger.journal_entries.reverse.errors.invalidJson": "요청 본문이 올바른 JSON이 아닙니다.",
   "ledger.journal_entries.reverse.errors.organizationRequired": "전표를 역분개하려면 조직을 하나 선택하세요. 전표는 한 조직의 장부에 속합니다.",
   "ledger.journal_entries.reverse.errors.unknownField": "요청에 허용되지 않는 필드가 있습니다.",
+  "ledger.journal_entries.reverse.errors.valueInvalid": "이 값은 유효하지 않습니다.",
   "ledger.journal_entries.reverse.flash.alreadyReversed": "이 전표는 이미 역분개되었습니다. 기존 역분개 전표를 표시합니다.",
   "ledger.journal_entries.reverse.flash.success": "역분개가 기장되었습니다.",
   "ledger.journal_entries.reverse.hints.alreadyReversed": "이 전표는 이미 역분개되었습니다.",
