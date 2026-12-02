@@ -43,7 +43,7 @@ function periodAroundToday(): { startDate: string; endDate: string } {
 
 async function openReverseDialog(page: Page) {
   await page.getByTestId('journal-entry-reverse-button').click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('alertdialog')
   await expect(dialog).toBeVisible()
   return dialog
 }
