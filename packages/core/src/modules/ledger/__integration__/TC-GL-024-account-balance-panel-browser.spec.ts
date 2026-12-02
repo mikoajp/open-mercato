@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { apiRequest } from '@open-mercato/core/helpers/integration/api'
+import { login } from '@open-mercato/core/helpers/integration/auth'
 import {
   createCurrencyFixture,
   deleteCurrenciesEntityIfExists,
@@ -17,9 +18,9 @@ import { createLedgerBrowserFixture } from './ledgerBrowserFixture'
  * TC-GL-024: the balance panel on the ledger account card.
  *
  * With ledger.reports.view the card shows the balance as of today in the
- * base currency, from posted lines. Under "All organizations" the panel
- * shows the one-organization notice instead of a figure. Without
- * ledger.reports.view there is no panel. The date picker is covered by the
+ * base currency, from posted lines. Without ledger.reports.view there is
+ * no panel. Under "All organizations" (superadmin) the panel shows the
+ * one-organization notice instead of a figure. The date picker is covered by the
  * unit tests (AccountBalancePanel.test.tsx).
  */
 test('the account card shows the account balance', async ({ page, request, baseURL }) => {
@@ -58,18 +59,26 @@ test('the account card shows the account balance', async ({ page, request, baseU
     await expect(value).toContainText('1,234.50')
     await expect(value).toContainText(currencyCode)
 
-    // "All organizations": the notice, no figure.
-    await page.context().addCookies([{ name: 'om_selected_org', value: '__all__', url: new URL('/', baseURL).href }])
-    await page.goto(`/backend/ledger/accounts/${cashId}`)
-    await expect(page.getByTestId('account-balance-organization-required')).toBeVisible()
-    await expect(page.getByTestId('account-balance-value')).toHaveCount(0)
-
     // Without ledger.reports.view: no panel.
     await page.context().clearCookies()
     await fixture.login(page, ['ledger.accounts.view', 'ledger.accounts.manage'])
     await page.goto(`/backend/ledger/accounts/${cashId}`)
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
     await expect(page.getByTestId('account-balance-panel')).toHaveCount(0)
+
+    // "All organizations": the notice, no figure. A one-organization user
+    // cannot pick it (the cookie falls back to their organization), so this
+    // step runs as superadmin.
+    await page.context().clearCookies()
+    await login(page, 'superadmin')
+    const cookieUrl = new URL('/', baseURL).href
+    await page.context().addCookies([
+      { name: 'om_selected_tenant', value: tenantId, url: cookieUrl },
+      { name: 'om_selected_org', value: '__all__', url: cookieUrl },
+    ])
+    await page.goto(`/backend/ledger/accounts/${cashId}`)
+    await expect(page.getByTestId('account-balance-organization-required')).toBeVisible()
+    await expect(page.getByTestId('account-balance-value')).toHaveCount(0)
   } finally {
     await deleteCurrenciesEntityIfExists(request, token, '/api/currencies/currencies', currencyId, { headers }).catch(() => undefined)
     await fixture.cleanup()
