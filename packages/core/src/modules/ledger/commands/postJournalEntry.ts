@@ -35,6 +35,7 @@ import { getTelemetryRuntime } from '@open-mercato/shared/lib/telemetry/runtime'
 import { emitLedgerEvent } from '../events'
 import { isLineConsistent, resolveLineCurrency, type LineCurrencyProblem } from '../lib/lineCurrency'
 import { enforcePostingBaseCurrency, lockPostingBaseCurrency } from '../lib/baseCurrencyFence'
+import { completeManualJournalEntryReceipt } from '../lib/manualJournalEntry'
 
 export type PostJournalEntryResult = {
   journalEntryId: string
@@ -565,9 +566,13 @@ const postJournalEntryCommand: CommandHandler<PostJournalEntryInput, PostJournal
     ensureOrganizationScope(ctx, input.organizationId)
 
     const { translate } = await resolveTranslations()
-    const result = await withPostingTransaction(ctx, (em) =>
-      runPostJournalEntry(em, { ...input, postedBy: ctx.auth?.sub ?? null }, translate),
-    )
+    const result = await withPostingTransaction(ctx, async (em) => {
+      const posted = await runPostJournalEntry(em, { ...input, postedBy: ctx.auth?.sub ?? null }, translate)
+      // Manual entry with an `Idempotency-Key` (lib/manualJournalEntry.ts):
+      // the receipt commits with the entry. No-op for every other caller.
+      await completeManualJournalEntryReceipt(em, ctx.request, posted)
+      return posted
+    })
 
     // Emitted after commit, per the spec — this is the only way another
     // module (e.g. Posting Rules Engine) may react to a posting. Only
