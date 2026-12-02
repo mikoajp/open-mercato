@@ -13,6 +13,7 @@
   "sales_invoices_gl_posting.errors.invalidLineAccounts": "Weisen Sie jeder Rechnungsposition genau ein Erlöskonto zu.",
   "sales_invoices_gl_posting.errors.invalidPostingRequest": "Die Buchungsanfrage ist ungültig.",
   "sales_invoices_gl_posting.errors.invalidRequest": "Die Anfrage für die Einstellungen ist ungültig.",
+  "sales_invoices_gl_posting.errors.invoiceGuardBusy": "Diese Rechnung wird gerade gebucht. Versuchen Sie die Änderung gleich noch einmal.",
   "sales_invoices_gl_posting.errors.invoiceIdInvalid": "Die Rechnungs-ID muss eine UUID sein.",
   "sales_invoices_gl_posting.errors.invoiceIdRequired": "Die Rechnung, auf die sich diese Änderung bezieht, konnte nicht ermittelt werden. Die Änderung wurde nicht übernommen.",
   "sales_invoices_gl_posting.errors.invoiceNotFound": "Ausgangsrechnung nicht gefunden.",

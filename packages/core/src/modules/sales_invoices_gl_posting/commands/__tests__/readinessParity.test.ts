@@ -1,20 +1,73 @@
 import type { CommandRuntimeContext } from '@open-mercato/shared/lib/commands'
-import { SalesInvoice, SalesInvoiceLine } from '@open-mercato/core/modules/sales/data/entities'
+import type { QueryEngine, QueryOptions } from '@open-mercato/shared/lib/query/types'
 import { Currency } from '@open-mercato/core/modules/currencies/data/entities'
 import { LedgerAccount } from '@open-mercato/core/modules/ledger/data/entities'
 import { SalesInvoiceGlPosting } from '../../data/entities'
 import { assessInvoiceReadiness, type InvoiceAttentionReason } from '../../lib/invoiceReadiness'
+import { findInvoice, listInvoiceLines } from '../../lib/invoiceReadModel'
 
 /**
  * Parity between the screens' "needs attention" check and the posting command:
  * for the same invoice the command posts exactly when the check says "ready",
  * and the code the command refuses with is one of the reasons the check lists.
- * The command is run unchanged against an in-memory store.
+ * The command is run unchanged against an in-memory store. Both sides read the
+ * invoice through the same query-engine read model (`findInvoice`,
+ * `listInvoiceLines`), as the screens and the command do in production.
  */
 
 type Row = Record<string, unknown>
 
 const store = new Map<unknown, Row[]>()
+const SalesInvoice = 'sales:sales_invoice'
+const SalesInvoiceLine = 'sales:sales_invoice_line'
+const ENTITY_IDS = { invoice: SalesInvoice, line: SalesInvoiceLine } as const
+
+type IdFilter = { $eq?: string; $in?: string[] }
+
+const queryEngine = {
+  query: async (entityId: string, options: QueryOptions) => {
+    const filters = (options.filters ?? {}) as Record<string, IdFilter>
+    const rows = (store.get(entityId) ?? []).filter(
+      (row) => row.tenantId === options.tenantId && (options.organizationIds ?? []).includes(row.organizationId as string) && !row.deletedAt,
+    )
+    if (entityId === SalesInvoice) {
+      const items = rows
+        .filter((row) => filters.id?.$eq === undefined || row.id === filters.id.$eq)
+        .map((row) => ({
+          id: row.id,
+          invoice_number: row.invoiceNumber,
+          status: null,
+          issue_date: row.issueDate,
+          due_date: null,
+          currency_code: row.currencyCode,
+          grand_total_net_amount: null,
+          tax_total_amount: null,
+          grand_total_gross_amount: row.grandTotalGrossAmount,
+        }))
+      return { items, total: items.length, page: 1, pageSize: items.length }
+    }
+    const items = rows
+      .filter((row) => (filters.invoice_id?.$in ?? []).includes(row.invoice as string))
+      .map((row, index) => ({
+        id: row.id,
+        invoice_id: row.invoice,
+        line_number: index + 1,
+        kind: row.kind,
+        name: null,
+        description: null,
+        quantity: '1',
+        quantity_unit: null,
+        total_net_amount: row.totalNetAmount,
+        tax_amount: row.taxAmount,
+        total_gross_amount: null,
+      }))
+    return { items, total: items.length, page: 1, pageSize: items.length }
+  },
+}
+
+jest.mock('@open-mercato/shared/lib/encryption/entityIds', () => ({
+  getEntityIds: () => ({ sales: { sales_invoice: 'sales:sales_invoice', sales_invoice_line: 'sales:sales_invoice_line' } }),
+}))
 
 function matches(row: Row, where: Row): boolean {
   return Object.entries(where).every(([key, expected]) => {
@@ -82,6 +135,7 @@ function ctx(): CommandRuntimeContext {
     container: {
       resolve: (name: string) => {
         if (name === 'em') return em
+        if (name === 'queryEngine') return queryEngine
         if (name === 'commandBus') return { execute: ledgerExecute }
         throw new Error(`[internal] unexpected ${name}`)
       },
@@ -195,18 +249,19 @@ async function commandDecision(scenario: Scenario, operationDate: string | null)
   }
 }
 
+async function readinessFromReadModel() {
+  const scope = { tenantId: TENANT, organizationId: ORG }
+  const engine = queryEngine as unknown as QueryEngine
+  const invoice = await findInvoice(engine, ENTITY_IDS, scope, INVOICE)
+  if (!invoice) throw new Error('[internal] fixture invoice missing')
+  const lines = await listInvoiceLines(engine, ENTITY_IDS, scope, [INVOICE])
+  return assessInvoiceReadiness(invoice, lines, 'PLN')
+}
+
 describe('readiness parity with postSalesInvoiceToLedger', () => {
   it.each(scenarios.map((scenario) => [scenario.name, scenario] as const))('%s', async (_name, scenario) => {
     seed(scenario)
-    const readiness = assessInvoiceReadiness(
-      {
-        issueDate: scenario.issueDate ? scenario.issueDate.toISOString() : null,
-        currencyCode: scenario.currencyCode,
-        grandTotalGrossAmount: scenario.grandTotalGrossAmount,
-      },
-      scenario.lines,
-      'PLN',
-    )
+    const readiness = await readinessFromReadModel()
     const operationDate = readiness.operationDateRequired ? '2026-12-01' : null
     const decision = await commandDecision(scenario, operationDate)
 
@@ -221,11 +276,7 @@ describe('readiness parity with postSalesInvoiceToLedger', () => {
   it('agrees with the command that a time-of-day issue date needs an operation date', async () => {
     const scenario = scenarios[1]
     seed(scenario)
-    const readiness = assessInvoiceReadiness(
-      { issueDate: scenario.issueDate?.toISOString() ?? null, currencyCode: 'PLN', grandTotalGrossAmount: scenario.grandTotalGrossAmount },
-      scenario.lines,
-      'PLN',
-    )
+    const readiness = await readinessFromReadModel()
     expect(readiness.operationDateRequired).toBe(true)
     await expect(commandDecision(scenario, null)).resolves.toBe('OPERATION_DATE_REQUIRED')
   })
