@@ -24,6 +24,9 @@ import {
   formatPeriodLabel,
   type FiscalPeriodSummary,
 } from '../../../lib/journalEntryDetail'
+import { REVERSE_FEATURES, reverseAvailability } from '../../../lib/reverseEntryAction'
+import { ReverseEntryButton } from '../../../lib/ReverseEntryButton'
+import { useSelectedOrganizationId } from '../../../lib/selectedOrganization'
 
 // Figma "02 Zapis księgowy", read only: a posted entry is never edited or
 // deleted here, only corrected by a reversal (api/journal-entries/route.ts,
@@ -134,6 +137,9 @@ export default function JournalEntryDetailPage({ params }: { params?: { id?: str
   const canViewAccounts = hasFeature(payload?.grantedFeatures, 'ledger.accounts.view')
   const canViewAuditLog = hasFeature(payload?.grantedFeatures, 'audit_logs.view_self')
   const canViewCurrencies = hasFeature(payload?.grantedFeatures, 'currencies.view')
+  const canPostEntries = hasFeature(payload?.grantedFeatures, REVERSE_FEATURES[0])
+  const canViewEntries = hasFeature(payload?.grantedFeatures, REVERSE_FEATURES[1])
+  const selectedOrganizationId = useSelectedOrganizationId()
 
   const [entry, setEntry] = React.useState<JournalEntryDetail | null>(null)
   const [original, setOriginal] = React.useState<EntryRef | null>(null)
@@ -286,6 +292,13 @@ export default function JournalEntryDetailPage({ params }: { params?: { id?: str
     ? `${documentParts}${entry.documentDate ? ` (${formatLongDate(entry.documentDate, locale)})` : ''}`
     : '—'
   const typeText = typeLabel(entry.type, t)
+  const reverse = reverseAvailability({
+    entry,
+    hasReversal: reversal !== null,
+    canPost: canPostEntries,
+    canView: canViewEntries,
+    selectedOrganizationId,
+  })
 
   return (
     <Page>
@@ -451,8 +464,15 @@ export default function JournalEntryDetailPage({ params }: { params?: { id?: str
             )}
           </SectionCard>
 
-          {canViewAccounts || canViewAuditLog ? (
-            <div className="flex flex-wrap gap-3">
+          {canViewAccounts || canViewAuditLog || reverse.visible ? (
+            <div className="flex flex-wrap items-start gap-3">
+              {reverse.visible ? (
+                <ReverseEntryButton
+                  entry={entry}
+                  disabledReason={reverse.disabledReason}
+                  reversalSequenceNumber={reversal?.sequenceNumber ?? null}
+                />
+              ) : null}
               {canViewAccounts ? (
                 <Button variant="outline" asChild>
                   <Link href="/backend/ledger/accounts">
