@@ -130,6 +130,7 @@ export default function CreateManualJournalEntryPage() {
   const router = useRouter()
   const { payload } = useBackendChrome()
   const canPost = hasFeature(payload?.grantedFeatures, 'ledger.entries.post')
+  const canReadCurrencies = hasFeature(payload?.grantedFeatures, 'currencies.view')
   const organizationId = useSelectedOrganizationId()
   const organizationName = payload?.currentOrganization?.name ?? ''
   const scopeVersion = useOrganizationScopeVersion()
@@ -151,7 +152,7 @@ export default function CreateManualJournalEntryPage() {
 
   React.useEffect(() => {
     setBaseCurrency(null)
-    if (!organizationId) return
+    if (!organizationId || !canReadCurrencies) return
     let cancelled = false
     apiCall<{ items?: CurrencyListItem[] }>('/api/currencies/currencies?isBase=true&page=1&pageSize=100', undefined, {
       fallback: { items: [] },
@@ -168,7 +169,7 @@ export default function CreateManualJournalEntryPage() {
     return () => {
       cancelled = true
     }
-  }, [organizationId, scopeVersion])
+  }, [organizationId, scopeVersion, canReadCurrencies])
 
   const decimalPlaces = baseCurrency?.decimalPlaces ?? FALLBACK_DECIMAL_PLACES
   const currencyCode = baseCurrency?.code ?? ''

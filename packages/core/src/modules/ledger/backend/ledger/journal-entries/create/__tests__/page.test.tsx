@@ -8,7 +8,7 @@ import { renderWithProviders } from '@open-mercato/shared/lib/testing/renderWith
 const apiCallMock = jest.fn()
 const pushMock = jest.fn()
 const flashMock = jest.fn()
-let grantedFeatures: string[] = ['ledger.entries.view', 'ledger.entries.post']
+let grantedFeatures: string[] = ['ledger.entries.view', 'ledger.entries.post', 'currencies.view']
 let currentOrganization: { id: string; name: string } | null = { id: 'org-a', name: 'Acme PL' }
 
 jest.mock('next/navigation', () => ({ useRouter: () => ({ push: pushMock }) }))
@@ -94,7 +94,7 @@ function fillBalancedEntry() {
 let postResponse: { ok: boolean; status: number; result: unknown }
 
 beforeEach(() => {
-  grantedFeatures = ['ledger.entries.view', 'ledger.entries.post']
+  grantedFeatures = ['ledger.entries.view', 'ledger.entries.post', 'currencies.view']
   currentOrganization = { id: 'org-a', name: 'Acme PL' }
   pushMock.mockReset()
   flashMock.mockReset()
@@ -132,6 +132,15 @@ describe('manual journal entry page', () => {
     renderWithProviders(<CreateManualJournalEntryPage />)
     expect(screen.getByText(/Acme PL/)).toBeTruthy()
     await waitFor(() => expect(screen.getByText('Debit PLN')).toBeTruthy())
+  })
+
+  it('does not call the currencies API without currencies.view and still lets the entry be posted', async () => {
+    grantedFeatures = ['ledger.entries.view', 'ledger.entries.post']
+    renderWithProviders(<CreateManualJournalEntryPage />)
+    fillBalancedEntry()
+    expect(screen.getByText('Debit')).toBeTruthy()
+    expect(apiCallMock.mock.calls.some(([url]) => String(url).startsWith('/api/currencies/'))).toBe(false)
+    expect((screen.getByTestId('ledger-manual-entry-post') as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('keeps Post disabled until the entry balances and shows totals and the difference', async () => {
