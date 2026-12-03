@@ -308,7 +308,7 @@
   "ledger.journal_entries.detail.field.currency": "통화",
   "ledger.journal_entries.detail.field.description": "전표 설명",
   "ledger.journal_entries.detail.field.number": "번호",
-  "ledger.journal_entries.detail.field.operationDate": "거래일",
+  "ledger.journal_entries.detail.field.operationDate": "거래일자",
   "ledger.journal_entries.detail.field.period": "기간",
   "ledger.journal_entries.detail.field.postedBy": "전기자",
   "ledger.journal_entries.detail.field.postingDate": "전기일",

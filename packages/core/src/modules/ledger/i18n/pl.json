@@ -308,7 +308,7 @@
   "ledger.journal_entries.detail.field.currency": "Waluta",
   "ledger.journal_entries.detail.field.description": "Opis zapisu",
   "ledger.journal_entries.detail.field.number": "Numer",
-  "ledger.journal_entries.detail.field.operationDate": "Data zdarzenia",
+  "ledger.journal_entries.detail.field.operationDate": "Data operacji",
   "ledger.journal_entries.detail.field.period": "Okres",
   "ledger.journal_entries.detail.field.postedBy": "Zaksięgował",
   "ledger.journal_entries.detail.field.postingDate": "Data księgowania",

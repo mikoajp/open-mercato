@@ -308,7 +308,7 @@
   "ledger.journal_entries.detail.field.currency": "Währung",
   "ledger.journal_entries.detail.field.description": "Buchungstext",
   "ledger.journal_entries.detail.field.number": "Nummer",
-  "ledger.journal_entries.detail.field.operationDate": "Ereignisdatum",
+  "ledger.journal_entries.detail.field.operationDate": "Buchungsdatum",
   "ledger.journal_entries.detail.field.period": "Periode",
   "ledger.journal_entries.detail.field.postedBy": "Gebucht von",
   "ledger.journal_entries.detail.field.postingDate": "Buchungsdatum",

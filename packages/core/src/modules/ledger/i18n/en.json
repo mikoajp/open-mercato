@@ -308,7 +308,7 @@
   "ledger.journal_entries.detail.field.currency": "Currency",
   "ledger.journal_entries.detail.field.description": "Entry description",
   "ledger.journal_entries.detail.field.number": "Number",
-  "ledger.journal_entries.detail.field.operationDate": "Event date",
+  "ledger.journal_entries.detail.field.operationDate": "Operation date",
   "ledger.journal_entries.detail.field.period": "Period",
   "ledger.journal_entries.detail.field.postedBy": "Posted by",
   "ledger.journal_entries.detail.field.postingDate": "Posting date",
