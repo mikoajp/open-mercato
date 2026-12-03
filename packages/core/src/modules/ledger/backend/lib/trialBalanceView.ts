@@ -27,6 +27,8 @@ export type TrialBalancePage = {
   periodId: string
   periodStart: string
   periodEnd: string
+  fiscalYearStart: string
+  fiscalYearEnd: string
   currencyId: string
   reportVersion: string
   zeroSumCheck: boolean
