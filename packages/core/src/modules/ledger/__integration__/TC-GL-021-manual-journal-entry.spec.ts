@@ -41,7 +41,8 @@ import { createLedgerBrowserFixture } from './ledgerBrowserFixture';
  *
  * Browser path (/backend/ledger/journal-entries/create):
  * - list -> New journal entry -> fill -> Post disabled while unbalanced ->
- *   balanced -> a double click posts one entry -> the posted entry opens;
+ *   balanced -> Post asks for confirmation; Cancel posts nothing ->
+ *   confirming posts one entry -> the posted entry opens;
  * - a real server 400 body is shown next to the description and the line;
  * - All organizations shows "Choose one organization" and no form;
  * - a user without ledger.entries.post sees no button and cannot open the form.
@@ -90,6 +91,14 @@ async function pickAccount(page: Page, line: number, query: string, label: RegEx
   await input.click();
   await input.fill(query);
   await page.getByRole('option', { name: label }).first().click();
+}
+
+async function openPostDialog(page: Page) {
+  await page.getByTestId('ledger-manual-entry-post').click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('Post the journal entry?');
+  return dialog;
 }
 
 async function expectNotCoveredByFloatingCta(page: Page, target: ReturnType<Page['getByTestId']>): Promise<void> {
@@ -363,7 +372,8 @@ test.describe('TC-GL-021: manual journal entry (POST /api/ledger/journal-entries
         if (route.request().method() !== 'POST') return route.fallback();
         await route.fulfill({ status: 400, contentType: 'application/json', body: invalidBody });
       }, { times: 1 });
-      await post.click();
+      const invalidDialog = await openPostDialog(page);
+      await invalidDialog.getByRole('button', { name: 'Post' }).click();
       await expect(page.locator('#manual-entry-description-error')).toBeVisible();
       await expect(page.getByTestId('ledger-manual-entry-line-1-errors')).toBeVisible();
       await expect(page).toHaveURL(/\/create$/);
@@ -372,11 +382,20 @@ test.describe('TC-GL-021: manual journal entry (POST /api/ledger/journal-entries
 
       await page.locator('#manual-entry-line-1-credit').fill('100');
       await expect(post).toBeEnabled();
-      await post.dblclick();
+      const cancelDialog = await openPostDialog(page);
+      await expect(cancelDialog).toContainText('This cannot be undone; it can only be corrected by a reversal.');
+      await shot(page, '05b-potwierdzenie-ksiegowania.png');
+      await cancelDialog.getByRole('button', { name: 'Cancel' }).click();
+      await expect(cancelDialog).toBeHidden();
+      await expect(page).toHaveURL(/\/create$/);
+      expect(await countEntries(), 'a cancelled confirmation posts nothing').toBe(0);
+
+      const confirmDialog = await openPostDialog(page);
+      await confirmDialog.getByRole('button', { name: 'Post' }).click();
       await expect(page).toHaveURL(/\/backend\/ledger\/journal-entries\/[0-9a-f-]{36}$/);
       await expect(page.getByRole('main').getByText(description).first()).toBeVisible();
       await shot(page, '06-podglad-zaksiegowanego-zapisu.png');
-      expect(await countEntries(), 'a double click posts one entry').toBe(1);
+      expect(await countEntries(), 'a confirmed post posts one entry').toBe(1);
 
       const allContext = await browser.newContext({ viewport: { width: 1280, height: 900 }, baseURL });
       extraContexts.push(allContext);

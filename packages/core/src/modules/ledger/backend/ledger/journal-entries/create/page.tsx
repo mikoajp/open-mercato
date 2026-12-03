@@ -20,6 +20,7 @@ import { apiCall } from '@open-mercato/ui/backend/utils/apiCall'
 import { useGuardedMutation } from '@open-mercato/ui/backend/injection/useGuardedMutation'
 import { useBackendChrome } from '@open-mercato/ui/backend/BackendChromeProvider'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
+import { useConfirmDialog } from '@open-mercato/ui/backend/confirm-dialog'
 import { hasFeature } from '@open-mercato/shared/security/features'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { useOrganizationScopeVersion } from '@open-mercato/shared/lib/frontend/useOrganizationScope'
@@ -180,6 +181,7 @@ export default function CreateManualJournalEntryPage() {
     [decimalPlaces, locale],
   )
 
+  const { confirm, ConfirmDialogElement } = useConfirmDialog()
   const { runMutation, retryLastMutation } = useGuardedMutation<{
     formId: string
     resourceKind: string
@@ -215,6 +217,18 @@ export default function CreateManualJournalEntryPage() {
     const body = buildManualJournalEntryPayload(form, { decimalPlaces })
     if (!body) return
     submittingRef.current = true
+    const confirmed = await confirm({
+      title: t('ledger.journal_entries.create.confirm.title', 'Post the journal entry?'),
+      text: t(
+        'ledger.journal_entries.create.confirm.text',
+        'The entry will be posted to the general ledger. This cannot be undone; it can only be corrected by a reversal.',
+      ),
+      confirmText: t('ledger.journal_entries.create.confirm.confirm', 'Post'),
+    }).catch(() => false)
+    if (!confirmed) {
+      submittingRef.current = false
+      return
+    }
     setSubmitting(true)
     setServerErrors(NO_MANUAL_ENTRY_ERRORS)
     const lineKeys = sentLineKeys(form.lines)
@@ -538,6 +552,7 @@ export default function CreateManualJournalEntryPage() {
             </Button>
           </div>
         </form>
+        {ConfirmDialogElement}
       </PageBody>
     </Page>
   )
