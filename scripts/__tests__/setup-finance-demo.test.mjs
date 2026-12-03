@@ -2,10 +2,15 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   ACCOUNT_NUMBERS,
+  EXPECTED_REPORT,
+  SEED_POSTINGS,
   UsageError,
   buildInvoiceBody,
-  demoDate,
+  compareReport,
   deterministicIdempotencyKey,
+  fixedDate,
+  liveInvoiceDate,
+  sameAmount,
   featureGranted,
   parseArgs,
   readCredentials,
@@ -21,6 +26,71 @@ const SERVER_KEY_PATTERN = /^([1-9]\d{0,17})\.(\d{4}-\d{2}-\d{2})\.([A-Za-z0-9_-
 function tokenFor(orgId) {
   const claims = Buffer.from(JSON.stringify({ sub: 'user-1', tenantId: TENANT, orgId })).toString('base64url')
   return `eyJhbGciOiJIUzI1NiJ9.${claims}.c2lnbmF0dXJl`
+}
+
+const CREDIT_NORMAL = new Set(['221-1', '700-1', '750-1', '800-1'])
+const cents = (amount) => Math.round(Number(amount ?? 0) * 100)
+const fourDecimals = (value) => `${value < 0 ? '-' : ''}${Math.floor(Math.abs(value) / 100)}.${String(Math.abs(value) % 100).padStart(2, '0')}00`
+
+// A small stand-in for the ledger trial balance: go-live refusal, then
+// opening / period / year-to-date figures per account from the fake entries.
+function fakeTrialBalance(state, period) {
+  const dates = state.entries.map((entry) => entry.operationDate).sort()
+  if (!dates.length || !(period.startDate > dates[0])) return null
+  const numberOf = Object.fromEntries(Object.entries(state.accounts).map(([number, id]) => [id, number]))
+  const figures = {}
+  const totals = { periodDebit: 0, periodCredit: 0, ytdDebit: 0, ytdCredit: 0 }
+  for (const entry of state.entries) {
+    if (entry.operationDate > period.endDate) continue
+    for (const line of entry.lines ?? []) {
+      const number = numberOf[line.accountId]
+      const row = (figures[number] ??= { openingDebit: 0, openingCredit: 0, periodDebit: 0, periodCredit: 0, ytdDebit: 0, ytdCredit: 0 })
+      const debit = cents(line.debit)
+      const credit = cents(line.credit)
+      if (entry.operationDate < period.startDate) {
+        row.openingDebit += debit
+        row.openingCredit += credit
+      } else {
+        row.periodDebit += debit
+        row.periodCredit += credit
+        totals.periodDebit += debit
+        totals.periodCredit += credit
+      }
+      if (entry.operationDate >= '2026-01-01') {
+        row.ytdDebit += debit
+        row.ytdCredit += credit
+        totals.ytdDebit += debit
+        totals.ytdCredit += credit
+      }
+    }
+  }
+  const rows = Object.keys(state.accounts).map((number) => {
+    const row = figures[number] ?? { openingDebit: 0, openingCredit: 0, periodDebit: 0, periodCredit: 0, ytdDebit: 0, ytdCredit: 0 }
+    const sign = CREDIT_NORMAL.has(number) ? -1 : 1
+    const opening = sign * (row.openingDebit - row.openingCredit)
+    const closing = opening + sign * (row.periodDebit - row.periodCredit)
+    return {
+      rowKind: 'account',
+      accountNumber: number,
+      openingBalance: fourDecimals(opening),
+      periodDebit: fourDecimals(row.periodDebit),
+      periodCredit: fourDecimals(row.periodCredit),
+      ytdDebit: fourDecimals(row.ytdDebit),
+      ytdCredit: fourDecimals(row.ytdCredit),
+      closingBalance: fourDecimals(closing),
+    }
+  })
+  return {
+    periodId: period.id,
+    reportVersion: 'v1',
+    zeroSumCheck: totals.periodDebit === totals.periodCredit && totals.ytdDebit === totals.ytdCredit,
+    totals: Object.fromEntries(Object.entries(totals).map(([field, value]) => [field, fourDecimals(value)])),
+    rows,
+    page: 1,
+    pageSize: 100,
+    total: rows.length,
+    totalPages: 1,
+  }
 }
 
 function createFakeServer(overrides = {}) {
@@ -91,6 +161,19 @@ function createFakeServer(overrides = {}) {
       period.isLocked = false
       return json(200, { ok: true })
     }
+    const lock = pathname.match(/^\/api\/ledger\/fiscal-periods\/([^/]+)\/lock$/)
+    if (lock) {
+      const period = state.periods.find((item) => item.id === lock[1])
+      period.isLocked = true
+      return json(200, { id: period.id, isLocked: true })
+    }
+    if (pathname === '/api/ledger/reports/trial-balance') {
+      const period = state.periods.find((item) => item.id === query.get('periodId'))
+      if (!period) return json(404, { error: 'period_not_found' })
+      const report = fakeTrialBalance(state, period)
+      if (!report) return json(422, { error: 'go_live_reporting_unsupported', message: 'x' })
+      return json(200, state.reportOverride ? state.reportOverride(report) : report)
+    }
     if (pathname === '/api/currencies/currencies' && method === 'GET') {
       return json(200, { items: state.currencies.filter((currency) => !state.tokenOrgId || currency.organizationId === state.tokenOrgId), totalPages: 1 })
     }
@@ -127,7 +210,7 @@ function createFakeServer(overrides = {}) {
     }
     if (pathname === '/api/sales/invoices' && method === 'POST') {
       const id = nextId()
-      state.invoices.push({ id, invoice_number: body.invoiceNumber, issue_date: body.issueDate, currency_code: body.currencyCode })
+      state.invoices.push({ id, invoice_number: body.invoiceNumber, issue_date: body.issueDate, currency_code: body.currencyCode, grand_total_gross_amount: `${body.grandTotalGrossAmountExact}00`, body })
       state.invoiceLines[id] = body.lines.map(() => ({ id: nextId(), postable: true }))
       return json(201, { invoiceId: id })
     }
@@ -136,7 +219,15 @@ function createFakeServer(overrides = {}) {
     const postingWrite = pathname.match(/^\/api\/sales_invoices_gl_posting\/postings\/([^/]+)\/post$/)
     if (postingWrite) {
       if (!state.settings.postingEnabled) return json(422, { code: 'POSTING_DISABLED' })
-      state.postings[postingWrite[1]] = { journalEntryId: nextId(), operationDate: body.operationDate, lineAccounts: body.lineAccounts }
+      const invoice = state.invoices.find((item) => item.id === postingWrite[1])
+      const entryId = nextId()
+      const lines = [
+        { accountId: state.settings.receivableAccountId, debit: invoice.body.grandTotalGrossAmountExact },
+        ...invoice.body.lines.map((line, index) => ({ accountId: body.lineAccounts[index].accountId, credit: line.totalNetAmountExact })),
+        { accountId: state.settings.vatOutputAccountId, credit: invoice.body.taxTotalAmountExact },
+      ]
+      state.entries.push({ id: entryId, sequenceNumber: state.entries.length + 1, operationDate: body.operationDate, documentNumber: invoice.invoice_number, body: {}, lines })
+      state.postings[postingWrite[1]] = { journalEntryId: entryId, operationDate: body.operationDate, lineAccounts: body.lineAccounts }
       return json(200, state.postings[postingWrite[1]])
     }
     const invoiceDetail = pathname.match(/^\/api\/sales_invoices_gl_posting\/invoices\/([^/]+)$/)
@@ -148,7 +239,7 @@ function createFakeServer(overrides = {}) {
     if (pathname === '/api/ledger/journal-entries' && method === 'POST') {
       const key = init.headers['Idempotency-Key']
       if (state.receipts[key]) return json(201, state.receipts[key], { 'Idempotency-Replayed': 'true' })
-      const entry = { id: nextId(), sequenceNumber: state.entries.length + 1, operationDate: body.operationDate, documentNumber: body.documentNumber, body }
+      const entry = { id: nextId(), sequenceNumber: state.entries.length + 1, operationDate: body.operationDate, documentNumber: body.documentNumber, body, lines: body.lines }
       state.entries.push(entry)
       state.receipts[key] = { journalEntryId: entry.id, sequenceNumber: entry.sequenceNumber }
       return json(201, state.receipts[key])
@@ -172,10 +263,24 @@ function createFakeServer(overrides = {}) {
 }
 
 function options(extra = {}) {
-  return { baseUrl: 'http://demo.test', tenantId: TENANT, organizationId: ORG, mode: 'apply', unlockDecember: false, roles: ['admin'], eurInvoice: true, importChart: true, appDir: null, ...extra }
+  return {
+    baseUrl: 'http://demo.test',
+    tenantId: TENANT,
+    organizationId: ORG,
+    mode: 'apply',
+    unlockDecember: false,
+    unlockSeedPeriods: false,
+    lockSeedPeriods: true,
+    roles: ['admin'],
+    eurInvoice: true,
+    liveInvoice: true,
+    importChart: true,
+    appDir: null,
+    ...extra,
+  }
 }
 
-async function run(server, extra = {}, today = '2026-12-02') {
+async function run(server, extra = {}, today = '2026-12-04') {
   const lines = []
   const outcome = await runSetup({
     options: options(extra),
@@ -203,16 +308,29 @@ test('apply on an empty organization creates the whole demo state, and a rerun w
   assert.equal(server.state.settings.receivableAccountId, server.state.accounts['200-1'])
   assert.equal(server.state.settings.vatOutputAccountId, server.state.accounts['221-1'])
   assert.equal(server.state.settings.postingEnabled, true)
-  assert.deepEqual(server.state.invoices.map((invoice) => invoice.invoice_number), ['DEMO-FV-001', 'DEMO-FV-002', 'DEMO-FV-003'])
+  assert.deepEqual(server.state.invoices.map((invoice) => invoice.invoice_number), ['DEMO-FV-001', 'DEMO-FV-002', 'DEMO-FV-003', 'DEMO-FV-005'])
+  const live = server.state.invoices.find((invoice) => invoice.invoice_number === 'DEMO-FV-005')
+  assert.equal(server.state.postings[live.id], undefined, 'the live invoice stays unposted')
+  assert.equal(live.issue_date, '2026-12-04T00:00:00.000Z')
   assert.equal(Object.keys(server.state.postings).length, 3)
   for (const posting of Object.values(server.state.postings)) {
     assert.ok(posting.lineAccounts.every((line) => line.accountId === server.state.accounts['700-1']))
   }
-  assert.deepEqual(server.state.entries.map((entry) => [entry.documentNumber, entry.operationDate]), [
-    ['DEMO-PK-001', '2026-12-01'],
-    ['DEMO-PK-002', '2026-12-02'],
-    ['DEMO-PK-003', '2026-12-02'],
+  assert.deepEqual(server.state.entries.map((entry) => [entry.sequenceNumber, entry.documentNumber, entry.operationDate]), [
+    [1, 'DEMO-PK-001', '2026-10-01'],
+    [2, 'DEMO-PK-002', '2026-10-02'],
+    [3, 'DEMO-FV-001', '2026-10-06'],
+    [4, 'DEMO-PK-003', '2026-10-15'],
+    [5, 'DEMO-FV-002', '2026-11-03'],
+    [6, 'DEMO-FV-003', '2026-11-17'],
+    [7, 'DEMO-PK-004', '2026-11-30'],
   ])
+  const periodState = (start) => server.state.periods.find((period) => period.startDate === start).isLocked
+  assert.deepEqual([periodState('2026-10-01'), periodState('2026-11-01'), periodState('2026-12-01')], [true, true, false])
+  assert.equal(statusOf(first, 'trial balance 2026-11 matches runbook v7'), 'exists')
+  assert.equal(statusOf(first, 'trial balance 2026-10 refused (go-live month)'), 'exists')
+  assert.equal(statusOf(first, 'invoice DEMO-FV-005 gross 14760.00'), 'exists')
+  assert.equal(statusOf(first, 'entry numbers follow the dates (no. 1..7)'), 'exists')
   assert.ok(server.state.entries.every((entry) => !('sequenceNumber' in entry.body)), 'entry numbers come from the API')
   for (const feature of ['ledger.accounts.view', 'ledger.entries.view', 'ledger.entries.post', 'ledger.reports.view', 'ledger.periods.view', 'sales_invoices_gl_posting.invoices.view']) {
     assert.ok(server.state.acl['role-admin'].features.includes(feature), feature)
@@ -227,7 +345,7 @@ test('apply on an empty organization creates the whole demo state, and a rerun w
   assert.equal(writes(server).length, writesBefore, 'a rerun sends no write')
   assert.equal(server.state.cliCalls.length, cliBefore, 'a rerun runs no operator command')
   assert.equal(second.counts.created ?? 0, 0)
-  assert.equal(server.state.entries.length, 3)
+  assert.equal(server.state.entries.length, 7)
 })
 
 test('--dry-run reads and plans but sends no write and runs no command', async () => {
@@ -379,7 +497,7 @@ test('an organization without accounts gets the default chart through the import
   assert.equal(outcome.exitCode, 0, outcome.output)
   assert.equal(server.state.importKeys.length, 1)
   assert.match(server.state.importKeys[0], SERVER_KEY_PATTERN)
-  assert.equal(server.state.entries.length, 3)
+  assert.equal(server.state.entries.length, 7)
   const rerun = await run(server)
   assert.equal(statusOf(rerun, 'default chart of accounts import'), 'skipped')
   assert.equal(server.state.importKeys.length, 1)
@@ -419,21 +537,88 @@ test('dry-run and check plan the import for an empty chart without a conflict an
   assert.equal(checked.exitCode, 1)
 })
 
-test('before December 2026 no demo date exists, so invoices and entries are conflicts', async () => {
+test('a seed date after today is a conflict that stops the chain; nothing is locked or verified', async () => {
   const server = createFakeServer()
-  const outcome = await run(server, {}, '2026-11-30')
+  const outcome = await run(server, {}, '2026-11-20')
+  assert.equal(statusOf(outcome, 'manual entry DEMO-PK-004'), 'conflict')
+  assert.equal(statusOf(outcome, 'invoice DEMO-FV-005 (PLN, left unposted for the live demo)'), 'conflict')
+  assert.equal(server.state.entries.length, 6)
+  assert.equal(statusOf(outcome, 'fiscal period 2026-10 locked after the seed'), 'skipped')
+  assert.equal(statusOf(outcome, 'trial balance 2026-11 matches runbook v7'), 'skipped')
+  assert.equal(outcome.exitCode, 1)
+})
+
+test('a foreign entry before December stops the seed before any posting (go-live guard)', async () => {
+  const server = createFakeServer({
+    entries: [{ id: 'x', sequenceNumber: 1, operationDate: '2026-09-30', documentNumber: 'IMPORT-1', body: {}, lines: [] }],
+  })
+  const outcome = await run(server)
+  assert.equal(statusOf(outcome, 'go-live guard (no foreign entries before December 2026)'), 'conflict')
+  assert.equal(server.state.entries.length, 1)
+  assert.equal(Object.keys(server.state.postings).length, 0)
+  assert.equal(outcome.exitCode, 1)
+})
+
+test('a missing earlier seed posting after a later one is a conflict, never an out-of-order post', async () => {
+  const server = createFakeServer({
+    entries: [{ id: 'x', sequenceNumber: 1, operationDate: '2026-11-30', documentNumber: 'DEMO-PK-004', body: {}, lines: [] }],
+  })
+  const outcome = await run(server)
   assert.equal(statusOf(outcome, 'manual entry DEMO-PK-001'), 'conflict')
-  assert.equal(statusOf(outcome, 'invoice DEMO-FV-001 (PLN)'), 'conflict')
-  assert.equal(server.state.entries.length, 0)
+  assert.equal(statusOf(outcome, 'manual entry DEMO-PK-002'), 'skipped')
+  assert.equal(server.state.entries.length, 1)
+  assert.equal(outcome.exitCode, 1)
+})
+
+test('a locked seed period is a conflict unless --unlock-seed-periods is given', async () => {
+  const lockedOctober = () => {
+    const server = createFakeServer()
+    for (let month = 1; month <= 12; month += 1) {
+      const mm = String(month).padStart(2, '0')
+      const end = new Date(Date.UTC(2026, month, 0)).toISOString().slice(0, 10)
+      server.state.periods.push({ id: `p-${mm}`, startDate: `2026-${mm}-01`, endDate: end, isLocked: mm === '10' })
+    }
+    return server
+  }
+  const refusedServer = lockedOctober()
+  const refused = await run(refusedServer)
+  assert.equal(statusOf(refused, 'manual entry DEMO-PK-001'), 'conflict')
+  assert.equal(refusedServer.state.entries.length, 0)
+  const unlockingServer = lockedOctober()
+  const unlocked = await run(unlockingServer, { unlockSeedPeriods: true })
+  assert.equal(unlocked.exitCode, 0, unlocked.output)
+  assert.equal(unlockingServer.state.entries.length, 7)
+  assert.equal(unlockingServer.state.periods.find((period) => period.id === 'p-10').isLocked, true, 'locked again after the seed')
+})
+
+test('--no-lock leaves October and November open', async () => {
+  const server = createFakeServer()
+  const outcome = await run(server, { lockSeedPeriods: false })
+  assert.equal(outcome.exitCode, 0, outcome.output)
+  assert.ok(server.state.periods.every((period) => !period.isLocked))
+  assert.equal(statusOf(outcome, 'fiscal period 2026-11 locked after the seed'), 'skipped')
+})
+
+test('--check fails when the November trial balance differs from runbook v7', async () => {
+  const server = createFakeServer()
+  await run(server)
+  server.state.reportOverride = (report) => ({ ...report, totals: { ...report.totals, ytdDebit: '21072.6800' } })
+  const outcome = await run(server, { mode: 'check' })
+  assert.equal(statusOf(outcome, 'trial balance 2026-11 matches runbook v7'), 'conflict')
+  assert.match(outcome.output, /totals\.ytdDebit 21072\.6800 != 21072\.67/)
+  assert.equal(outcome.exitCode, 1)
+  server.state.reportOverride = null
+  const fixed = await run(server, { mode: 'check' })
+  assert.equal(fixed.exitCode, 0, fixed.output)
 })
 
 test('a replayed manual entry counts as exists, not as a second entry', async () => {
   const server = createFakeServer()
   await run(server)
-  server.state.entries = server.state.entries.filter((entry) => entry.documentNumber !== 'DEMO-PK-002')
-  const outcome = await run(server)
-  assert.equal(statusOf(outcome, 'manual entry DEMO-PK-002'), 'exists')
-  assert.match(outcome.output, /DEMO-PK-002: no\. 2, 2026-12-02 \(replayed\)/)
+  server.state.entries = server.state.entries.filter((entry) => entry.documentNumber !== 'DEMO-PK-004')
+  const outcome = await run(server, { unlockSeedPeriods: true })
+  assert.equal(statusOf(outcome, 'manual entry DEMO-PK-004'), 'exists')
+  assert.match(outcome.output, /DEMO-PK-004: no\. 7, 2026-11-30 \(replayed\)/)
 })
 
 test('secrets never reach the output', async () => {
@@ -449,11 +634,29 @@ test('secrets never reach the output', async () => {
   )
 })
 
-test('demo dates stay in December 2026 and never after today', () => {
-  assert.equal(demoDate(1, '2026-12-02'), '2026-12-01')
-  assert.equal(demoDate(3, '2026-12-02'), '2026-12-02')
-  assert.equal(demoDate(3, '2027-01-15'), '2026-12-03')
-  assert.equal(demoDate(1, '2026-11-30'), null)
+test('seed dates are fixed and never after today; the live invoice is dated inside December', () => {
+  assert.equal(fixedDate('2026-10-01', '2026-12-04'), '2026-10-01')
+  assert.equal(fixedDate('2026-11-30', '2026-11-30'), '2026-11-30')
+  assert.equal(fixedDate('2026-11-30', '2026-11-29'), null)
+  assert.equal(liveInvoiceDate('2026-12-04'), '2026-12-04')
+  assert.equal(liveInvoiceDate('2026-11-30'), null)
+  assert.equal(liveInvoiceDate('2027-01-15'), '2026-12-31')
+})
+
+test('the seed postings are in date order: no. 1..7 as in runbook v7', () => {
+  assert.deepEqual(SEED_POSTINGS.map((posting) => posting.item.number), ['DEMO-PK-001', 'DEMO-PK-002', 'DEMO-FV-001', 'DEMO-PK-003', 'DEMO-FV-002', 'DEMO-FV-003', 'DEMO-PK-004'])
+})
+
+test('amount comparison is exact and the report comparison names every difference', () => {
+  assert.equal(sameAmount('3612.6700', '3612.67'), true)
+  assert.equal(sameAmount('0.0000', '0.00'), true)
+  assert.equal(sameAmount('-0.0000', '0.00'), true)
+  assert.equal(sameAmount('3612.6701', '3612.67'), false)
+  assert.equal(sameAmount(undefined, '0.00'), false)
+  const accounts = Object.entries(EXPECTED_REPORT.accounts).map(([accountNumber, figures]) => ({ rowKind: 'account', accountNumber, ...figures }))
+  assert.deepEqual(compareReport({ zeroSumCheck: true, totals: EXPECTED_REPORT.totals, rows: accounts }), [])
+  const broken = compareReport({ zeroSumCheck: false, totals: EXPECTED_REPORT.totals, rows: accounts.filter((row) => row.accountNumber !== '800-1') })
+  assert.deepEqual(broken, ['zeroSumCheck is not true', 'account 800-1 missing'])
 })
 
 test('the idempotency key is deterministic per organization and entry, in the server format', () => {
@@ -480,12 +683,23 @@ test('invoice body totals add up and carry the scope', () => {
   assert.equal(body.grandTotalGrossAmountExact, '1230.00')
   assert.equal(body.organizationId, ORG)
   assert.equal(body.lines.length, 2)
+  const live = buildInvoiceBody(
+    { number: 'DEMO-FV-005', currency: 'PLN', lines: [{ name: 'Wdrożenie modułu', net: '10000.00' }, { name: 'Szkolenie', net: '2000.00' }] },
+    '2026-12-04',
+    { tenantId: TENANT, organizationId: ORG },
+  )
+  assert.deepEqual(live.lines.map((line) => [line.name, line.totalNetAmountExact, line.taxAmountExact]), [['Wdrożenie modułu', '10000.00', '2300.00'], ['Szkolenie', '2000.00', '460.00']])
+  assert.equal(live.taxTotalAmountExact, '2760.00')
+  assert.equal(live.grandTotalGrossAmountExact, '14760.00')
 })
 
 test('argument parsing and credentials', () => {
   const parsed = parseArgs(['--base-url', 'http://localhost:3921/', '--tenant', TENANT, '--org', ORG, '--check', '--roles', 'admin, employee'])
   assert.equal(parsed.importChart, true)
   assert.equal(parseArgs(['--base-url', 'http://x', '--tenant', TENANT, '--org', ORG, '--no-import-chart']).importChart, false)
+  const flags = parseArgs(['--base-url', 'http://x', '--tenant', TENANT, '--org', ORG, '--unlock-seed-periods', '--no-lock', '--no-live-invoice'])
+  assert.deepEqual([flags.unlockSeedPeriods, flags.lockSeedPeriods, flags.liveInvoice], [true, false, false])
+  assert.deepEqual([parsed.unlockSeedPeriods, parsed.lockSeedPeriods, parsed.liveInvoice], [false, true, true])
   assert.equal(parsed.baseUrl, 'http://localhost:3921')
   assert.equal(parsed.mode, 'check')
   assert.deepEqual(parsed.roles, ['admin', 'employee'])

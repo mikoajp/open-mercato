@@ -23,6 +23,16 @@ export const REQUIRED_ROLE_FEATURES = [
 export const OPTIONAL_ROLE_FEATURES = ['sales_invoices_gl_posting.invoices.view']
 
 export const DECEMBER = { start: '2026-12-01', end: '2026-12-31' }
+// Seed months (runbook v7): October is the go-live month (no trial balance by
+// the working go-live rule, trialBalanceRules.ts), November is the reported
+// month, December stays open for the live demo.
+export const SEED_PERIODS = [
+  { key: 'october', start: '2026-10-01', end: '2026-10-31', lockAfterSeed: true },
+  { key: 'november', start: '2026-11-01', end: '2026-11-30', lockAfterSeed: true },
+  { key: 'december', start: DECEMBER.start, end: DECEMBER.end, lockAfterSeed: false },
+]
+export const REPORT_PERIOD = SEED_PERIODS[1]
+export const GO_LIVE_PERIOD = SEED_PERIODS[0]
 export const ACCOUNT_NUMBERS = {
   receivable: '200-1',
   vatOutput: '221-1',
@@ -31,20 +41,61 @@ export const ACCOUNT_NUMBERS = {
   bank: '130-1',
   services: '402-1',
   financialIncome: '750-1',
+  equity: '800-1',
 }
 
 export const DEMO_INVOICES = [
-  { number: 'DEMO-FV-001', day: 1, currency: 'PLN', post: true, net: '1000.00' },
-  { number: 'DEMO-FV-002', day: 2, currency: 'PLN', post: true, net: '2500.00' },
-  { number: 'DEMO-FV-003', day: 3, currency: 'PLN', post: true, net: '400.00' },
+  { number: 'DEMO-FV-001', date: '2026-10-06', currency: 'PLN', post: true, net: '1000.00' },
+  { number: 'DEMO-FV-002', date: '2026-11-03', currency: 'PLN', post: true, net: '2500.00' },
+  { number: 'DEMO-FV-003', date: '2026-11-17', currency: 'PLN', post: true, net: '400.00' },
 ]
-export const DEMO_EUR_INVOICE = { number: 'DEMO-FV-004', day: 3, currency: 'EUR', post: false, net: '300.00' }
+export const DEMO_EUR_INVOICE = { number: 'DEMO-FV-004', date: '2026-12-01', currency: 'EUR', post: false, net: '300.00' }
+// Posted live on the demo (runbook v7, step 2); the seed only issues it.
+export const DEMO_LIVE_INVOICE = {
+  number: 'DEMO-FV-005',
+  date: '2026-12-04',
+  currency: 'PLN',
+  post: false,
+  lines: [
+    { name: 'Wdrożenie modułu', net: '10000.00' },
+    { name: 'Szkolenie', net: '2000.00' },
+  ],
+}
+export const LIVE_INVOICE_GROSS = '14760.00'
 
 export const DEMO_ENTRIES = [
-  { number: 'DEMO-PK-001', day: 1, description: 'Wpłata gotówki z kasy na rachunek bankowy', debit: 'bank', credit: 'cash', amount: '5000.00' },
-  { number: 'DEMO-PK-002', day: 2, description: 'Opłata za usługi obce (obsługa księgowa)', debit: 'services', credit: 'bank', amount: '1230.00' },
-  { number: 'DEMO-PK-003', day: 3, description: 'Odsetki od środków na rachunku bankowym', debit: 'bank', credit: 'financialIncome', amount: '45.67' },
+  { number: 'DEMO-PK-001', date: '2026-10-01', description: 'Wniesienie kapitału podstawowego do kasy', debit: 'cash', credit: 'equity', amount: '10000.00' },
+  { number: 'DEMO-PK-002', date: '2026-10-02', description: 'Wpłata gotówki z kasy na rachunek bankowy', debit: 'bank', credit: 'cash', amount: '5000.00' },
+  { number: 'DEMO-PK-003', date: '2026-10-15', description: 'Opłata za usługi obce (obsługa księgowa)', debit: 'services', credit: 'bank', amount: '1230.00' },
+  { number: 'DEMO-PK-004', date: '2026-11-30', description: 'Odsetki od środków na rachunku bankowym', debit: 'bank', credit: 'financialIncome', amount: '45.67' },
 ]
+
+// Every seed posting in the order it must be posted: by date, so the gap-free
+// entry numbers (assigned at posting) grow with the operation date: 1..7.
+export const SEED_POSTINGS = [
+  ...DEMO_INVOICES.filter((invoice) => invoice.post).map((invoice) => ({ kind: 'invoice', item: invoice })),
+  ...DEMO_ENTRIES.map((entry) => ({ kind: 'entry', item: entry })),
+]
+  .map((posting, index) => ({ ...posting, index }))
+  .sort((a, b) => (a.item.date === b.item.date ? a.index - b.index : a.item.date < b.item.date ? -1 : 1))
+  .map(({ kind, item }) => ({ kind, item }))
+
+// Trial balance for November 2026 expected by runbook v7 (amounts as decimal
+// strings, balances on the account's normal side). --check fails on any
+// difference.
+export const EXPECTED_REPORT = {
+  totals: { periodDebit: '3612.67', periodCredit: '3612.67', ytdDebit: '21072.67', ytdCredit: '21072.67' },
+  accounts: {
+    '100-1': { openingBalance: '5000.00', periodDebit: '0.00', periodCredit: '0.00', ytdDebit: '10000.00', ytdCredit: '5000.00', closingBalance: '5000.00' },
+    '130-1': { openingBalance: '3770.00', periodDebit: '45.67', periodCredit: '0.00', ytdDebit: '5045.67', ytdCredit: '1230.00', closingBalance: '3815.67' },
+    '200-1': { openingBalance: '1230.00', periodDebit: '3567.00', periodCredit: '0.00', ytdDebit: '4797.00', ytdCredit: '0.00', closingBalance: '4797.00' },
+    '221-1': { openingBalance: '230.00', periodDebit: '0.00', periodCredit: '667.00', ytdDebit: '0.00', ytdCredit: '897.00', closingBalance: '897.00' },
+    '402-1': { openingBalance: '1230.00', periodDebit: '0.00', periodCredit: '0.00', ytdDebit: '1230.00', ytdCredit: '0.00', closingBalance: '1230.00' },
+    '700-1': { openingBalance: '1000.00', periodDebit: '0.00', periodCredit: '2900.00', ytdDebit: '0.00', ytdCredit: '3900.00', closingBalance: '3900.00' },
+    '750-1': { openingBalance: '0.00', periodDebit: '0.00', periodCredit: '45.67', ytdDebit: '0.00', ytdCredit: '45.67', closingBalance: '45.67' },
+    '800-1': { openingBalance: '10000.00', periodDebit: '0.00', periodCredit: '0.00', ytdDebit: '0.00', ytdCredit: '10000.00', closingBalance: '10000.00' },
+  },
+}
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const PAGE_SIZE = 100
@@ -59,8 +110,11 @@ export function parseArgs(argv) {
     organizationId: null,
     mode: 'apply',
     unlockDecember: false,
+    unlockSeedPeriods: false,
+    lockSeedPeriods: true,
     roles: ['admin'],
     eurInvoice: true,
+    liveInvoice: true,
     importChart: true,
     appDir: null,
   }
@@ -101,8 +155,17 @@ export function parseArgs(argv) {
       case '--unlock-december':
         options.unlockDecember = true
         break
+      case '--unlock-seed-periods':
+        options.unlockSeedPeriods = true
+        break
+      case '--no-lock':
+        options.lockSeedPeriods = false
+        break
       case '--no-eur-invoice':
         options.eurInvoice = false
+        break
+      case '--no-live-invoice':
+        options.liveInvoice = false
         break
       case '--no-import-chart':
         options.importChart = false
@@ -125,7 +188,8 @@ export function parseArgs(argv) {
 
 export const USAGE = [
   'Usage: node scripts/demo/setup-finance-demo.mjs --base-url <url> --tenant <tenantId> --org <organizationId>',
-  '         [--dry-run | --check] [--roles admin,employee] [--unlock-december] [--no-eur-invoice] [--no-import-chart] [--app-dir apps/mercato]',
+  '         [--dry-run | --check] [--roles admin,employee] [--unlock-december] [--unlock-seed-periods] [--no-lock]',
+  '         [--no-eur-invoice] [--no-live-invoice] [--no-import-chart] [--app-dir apps/mercato]',
   'Credentials: OM_DEMO_EMAIL / OM_DEMO_PASSWORD (or OM_INIT_SUPERADMIN_EMAIL / OM_INIT_SUPERADMIN_PASSWORD).',
 ].join('\n')
 
@@ -136,10 +200,9 @@ export function readCredentials(env) {
   return { email, password }
 }
 
-export function demoDate(day, today) {
-  if (today < DECEMBER.start) return null
-  const wanted = `2026-12-${String(day).padStart(2, '0')}`
-  return wanted <= today ? wanted : today
+/** The fixed seed date, or null when it is still in the future (nothing is ever dated after today). */
+export function fixedDate(date, today) {
+  return date <= today ? date : null
 }
 
 export function deterministicIdempotencyKey({ epoch, issueDate, tenantId, organizationId, marker }) {
@@ -173,39 +236,57 @@ function lineAmounts(net) {
   return { net: toAmount(netCents), tax: toAmount(taxCents), gross: toAmount(netCents + taxCents) }
 }
 
+function toCents(amount) {
+  return Math.round(Number(amount) * 100)
+}
+
+function centsToAmount(cents) {
+  return (cents / 100).toFixed(2)
+}
+
+/** The invoice's lines: its own `lines`, or the net split in two halves (the seed invoices). */
+export function invoiceLines(invoice) {
+  if (Array.isArray(invoice.lines) && invoice.lines.length) return invoice.lines
+  const half = (Number(invoice.net) / 2).toFixed(2)
+  return [
+    { name: 'Usługa wdrożeniowa (demo)', net: half },
+    { name: 'Abonament miesięczny (demo)', net: half },
+  ]
+}
+
 export function buildInvoiceBody(invoice, issueDate, scope) {
-  const half = lineAmounts((Number(invoice.net) / 2).toFixed(2))
-  const line = (name) => ({
+  const amounts = invoiceLines(invoice).map((spec) => ({ name: spec.name, ...lineAmounts(spec.net) }))
+  const line = ({ name, net, tax, gross }) => ({
     name,
     kind: 'product',
     quantity: 1,
     currencyCode: invoice.currency,
-    unitPriceNet: Number(half.net),
-    unitPriceNetExact: half.net,
+    unitPriceNet: Number(net),
+    unitPriceNetExact: net,
     taxRate: 23,
-    taxAmount: Number(half.tax),
-    taxAmountExact: half.tax,
-    totalNetAmount: Number(half.net),
-    totalNetAmountExact: half.net,
-    totalGrossAmount: Number(half.gross),
-    totalGrossAmountExact: half.gross,
+    taxAmount: Number(tax),
+    taxAmountExact: tax,
+    totalNetAmount: Number(net),
+    totalNetAmountExact: net,
+    totalGrossAmount: Number(gross),
+    totalGrossAmountExact: gross,
   })
-  const twice = (amount) => (Number(amount) * 2).toFixed(2)
+  const sum = (field) => centsToAmount(amounts.reduce((total, item) => total + toCents(item[field]), 0))
   return {
     tenantId: scope.tenantId,
     organizationId: scope.organizationId,
     invoiceNumber: invoice.number,
     issueDate: `${issueDate}T00:00:00.000Z`,
     currencyCode: invoice.currency,
-    lines: [line('Usługa wdrożeniowa (demo)'), line('Abonament miesięczny (demo)')],
-    subtotalNetAmount: Number(twice(half.net)),
-    subtotalNetAmountExact: twice(half.net),
-    taxTotalAmount: Number(twice(half.tax)),
-    taxTotalAmountExact: twice(half.tax),
-    grandTotalNetAmount: Number(twice(half.net)),
-    grandTotalNetAmountExact: twice(half.net),
-    grandTotalGrossAmount: Number(twice(half.gross)),
-    grandTotalGrossAmountExact: twice(half.gross),
+    lines: amounts.map(line),
+    subtotalNetAmount: Number(sum('net')),
+    subtotalNetAmountExact: sum('net'),
+    taxTotalAmount: Number(sum('tax')),
+    taxTotalAmountExact: sum('tax'),
+    grandTotalNetAmount: Number(sum('net')),
+    grandTotalNetAmountExact: sum('net'),
+    grandTotalGrossAmount: Number(sum('gross')),
+    grandTotalGrossAmountExact: sum('gross'),
   }
 }
 
@@ -530,8 +611,8 @@ async function findInvoice(run, number) {
   return { ok: true, invoice: invoice ?? null }
 }
 
-async function ensureInvoice(run, scope, invoice, issueDate) {
-  const step = `invoice ${invoice.number} (${invoice.currency})`
+async function ensureInvoice(run, scope, invoice, issueDate, label = `invoice ${invoice.number} (${invoice.currency})`) {
+  const step = label
   const found = await findInvoice(run, invoice.number)
   if (!found.ok) {
     run.record(step, 'conflict', `cannot list invoices (HTTP ${found.status})`)
@@ -578,91 +659,341 @@ async function ensurePosted(run, invoice, invoiceId, operationDate) {
 }
 
 async function stepInvoices(run, scope, today) {
-  for (const invoice of DEMO_INVOICES) {
-    const issueDate = demoDate(invoice.day, today)
+  run.invoiceIds = {}
+  const wanted = [...DEMO_INVOICES]
+  if (run.eurInvoice) {
+    if ((run.currencies ?? []).some((currency) => currency.code === 'EUR' && currency.isActive !== false)) wanted.push(DEMO_EUR_INVOICE)
+    else {
+      run.warn('EUR is not a currency of the organization; the optional EUR invoice is skipped')
+      run.record(`invoice ${DEMO_EUR_INVOICE.number} (EUR, left unposted)`, 'skipped', 'EUR unavailable')
+    }
+  }
+  if (run.liveInvoice) wanted.push(DEMO_LIVE_INVOICE)
+  for (const invoice of wanted) {
+    const issueDate = invoice === DEMO_LIVE_INVOICE ? liveInvoiceDate(today) : fixedDate(invoice.date, today)
+    const label = invoice === DEMO_EUR_INVOICE
+      ? `invoice ${invoice.number} (EUR, left unposted)`
+      : invoice === DEMO_LIVE_INVOICE
+        ? `invoice ${invoice.number} (PLN, left unposted for the live demo)`
+        : `invoice ${invoice.number} (${invoice.currency})`
     if (!issueDate) {
-      run.record(`invoice ${invoice.number} (${invoice.currency})`, 'conflict', `today (${today}) is before December 2026`)
+      run.record(label, 'conflict', `issue date ${invoice.date ?? 'in December 2026'} is after today (${today})`)
       continue
     }
-    const id = await ensureInvoice(run, scope, invoice, issueDate)
-    if (id) await ensurePosted(run, invoice, id, issueDate)
-    else if (run.mode !== 'apply') run.record(`posting ${invoice.number}`, run.mode === 'check' ? 'missing' : 'planned', 'invoice not there yet')
+    const id = await ensureInvoice(run, scope, invoice, issueDate, label)
+    if (id) run.invoiceIds[invoice.number] = id
   }
-  if (!run.eurInvoice) return
-  const step = `invoice ${DEMO_EUR_INVOICE.number} (EUR, left unposted)`
-  if (!(run.currencies ?? []).some((currency) => currency.code === 'EUR' && currency.isActive !== false)) {
-    run.warn('EUR is not a currency of the organization; the optional EUR invoice is skipped')
-    run.record(step, 'skipped', 'EUR unavailable')
-    return
-  }
-  const issueDate = demoDate(DEMO_EUR_INVOICE.day, today)
-  if (!issueDate) {
-    run.record(step, 'conflict', `today (${today}) is before December 2026`)
-    return
-  }
-  await ensureInvoice(run, scope, DEMO_EUR_INVOICE, issueDate)
+}
+
+/** The live invoice is issued on the day of the setup run, inside the open December. */
+export function liveInvoiceDate(today) {
+  if (today < DECEMBER.start) return null
+  return today <= DECEMBER.end ? today : DECEMBER.end
 }
 
 async function findEntries(run) {
-  const listed = await listAll(run.api, '/api/ledger/journal-entries', { sortField: 'sequenceNumber', sortDir: 'desc' })
+  const listed = await listAll(run.api, '/api/ledger/journal-entries', { sortField: 'sequenceNumber', sortDir: 'asc' })
   if (!listed.ok) return null
   const byNumber = new Map()
   for (const entry of listed.items) {
     if (entry.documentNumber && !byNumber.has(entry.documentNumber)) byNumber.set(entry.documentNumber, entry)
   }
-  return byNumber
+  return { items: listed.items, byNumber }
 }
 
-async function stepManualEntries(run, scope, today) {
-  const existing = await findEntries(run)
-  if (!existing) {
-    run.record('manual journal entries', 'conflict', 'cannot list journal entries')
+function coveringPeriod(periods, date) {
+  return (periods ?? []).find((period) => period.startDate <= date && period.endDate >= date) ?? null
+}
+
+async function readPeriods(run) {
+  const listed = await listAll(run.api, '/api/ledger/fiscal-periods')
+  run.periods = listed.ok ? listed.items : []
+  return listed.ok
+}
+
+const SEED_DOCUMENT_NUMBERS = new Set(SEED_POSTINGS.map((posting) => posting.item.number))
+
+function postingStep(posting) {
+  return posting.kind === 'invoice' ? `posting ${posting.item.number}` : `manual entry ${posting.item.number}`
+}
+
+/**
+ * Go-live guard: the seed defines the organization's go-live (its first
+ * posting, 1 October 2026), so it runs only on a ledger whose entries before
+ * December all come from the seed. Live demo entries in December are fine.
+ */
+function goLiveGuard(run, entries) {
+  const step = 'go-live guard (no foreign entries before December 2026)'
+  const foreign = entries.items.filter((entry) => !SEED_DOCUMENT_NUMBERS.has(entry.documentNumber) && String(entry.operationDate) < DECEMBER.start)
+  if (foreign.length) {
+    const sample = foreign.slice(0, 3).map((entry) => `no. ${entry.sequenceNumber} ${entry.operationDate}`).join(', ')
+    run.record(step, 'conflict', `${foreign.length} entr${foreign.length === 1 ? 'y' : 'ies'} not from the seed (${sample}); the seed needs a fresh ledger`)
+    return false
+  }
+  run.record(step, 'exists', 'only seed entries before December')
+  return true
+}
+
+async function ensurePeriodOpen(run, posting, date) {
+  const step = postingStep(posting)
+  const period = coveringPeriod(run.periods, date)
+  if (!period) {
+    if (run.mode !== 'apply') {
+      run.missing(step, `no fiscal period covers ${date} yet (the 2026 periods are generated first)`)
+      return 'pending'
+    }
+    run.record(step, 'conflict', `no fiscal period covers ${date}`)
+    return 'blocked'
+  }
+  if (!period.isLocked) return 'open'
+  if (!run.unlockSeedPeriods || date >= DECEMBER.start) {
+    run.record(step, 'conflict', `the period ${period.startDate}..${period.endDate} is locked; rerun with --unlock-seed-periods`)
+    return 'blocked'
+  }
+  if (run.missing(step, `period ${period.startDate}..${period.endDate} locked; would unlock it (--unlock-seed-periods), post on ${date}`)) return 'pending'
+  const unlocked = await run.api.request('POST', `/api/ledger/fiscal-periods/${period.id}/unlock`, { body: {} })
+  if (unlocked.status !== 200) {
+    run.record(step, 'conflict', `unlock of ${period.startDate}..${period.endDate} refused (HTTP ${unlocked.status})`)
+    return 'blocked'
+  }
+  period.isLocked = false
+  run.record(`fiscal period ${period.startDate}..${period.endDate}`, 'created', 'unlocked (--unlock-seed-periods)')
+  return 'open'
+}
+
+async function postManualEntry(run, scope, entry, operationDate) {
+  const step = `manual entry ${entry.number}`
+  const debitAccount = run.accounts?.[entry.debit]
+  const creditAccount = run.accounts?.[entry.credit]
+  if (!debitAccount || !creditAccount) return run.record(step, 'skipped', `needs accounts ${ACCOUNT_NUMBERS[entry.debit]} and ${ACCOUNT_NUMBERS[entry.credit]}`)
+  if (run.missing(step, `would post on ${operationDate}`)) return 'pending'
+  run.keyParameters = run.keyParameters ?? (await readKeyParameters(run))
+  if (!run.keyParameters) return run.record(step, 'conflict', 'cannot read the idempotency key parameters')
+  const key = deterministicIdempotencyKey({ ...run.keyParameters, tenantId: scope.tenantId, organizationId: scope.organizationId, marker: entry.number })
+  const posted = await run.api.request('POST', '/api/ledger/journal-entries', {
+    headers: { 'Idempotency-Key': key },
+    body: {
+      operationDate,
+      documentNumber: entry.number,
+      description: entry.description,
+      lines: [
+        { accountId: debitAccount, debit: entry.amount },
+        { accountId: creditAccount, credit: entry.amount },
+      ],
+    },
+  })
+  const replayed = posted.headers?.get?.('idempotency-replayed') === 'true'
+  if (posted.status === 201 || posted.status === 200) {
+    return run.record(step, replayed ? 'exists' : 'created', `no. ${posted.body?.sequenceNumber ?? '?'}, ${operationDate}${replayed ? ' (replayed)' : ''}`)
+  }
+  return run.record(step, 'conflict', `post refused (HTTP ${posted.status} ${posted.body?.error ?? ''})`.trim())
+}
+
+/**
+ * Posts the seed invoices and manual entries in one pass, by date, so the
+ * entry numbers (assigned at posting) grow with the operation date. Stops at
+ * the first posting that fails: posting a later one would break that order.
+ */
+async function stepSeedPostings(run, scope, today) {
+  run.seedComplete = false
+  const entries = await findEntries(run)
+  if (!entries) {
+    run.record('seed postings', 'conflict', 'cannot list journal entries')
     return
   }
-  let keyParameters = null
-  for (const entry of DEMO_ENTRIES) {
-    const step = `manual entry ${entry.number}`
-    const found = existing.get(entry.number)
+  if (!goLiveGuard(run, entries)) return
+  await readPeriods(run)
+  const postedDates = SEED_POSTINGS.filter((posting) => entries.byNumber.has(posting.item.number)).map((posting) => posting.item.date)
+  const latestPosted = postedDates.length ? postedDates.reduce((a, b) => (a > b ? a : b)) : null
+  let blockedBy = null
+  let complete = true
+  for (const posting of SEED_POSTINGS) {
+    const { item } = posting
+    const step = postingStep(posting)
+    const found = entries.byNumber.get(item.number)
     if (found) {
       run.record(step, 'exists', `no. ${found.sequenceNumber}, ${found.operationDate}`)
       continue
     }
-    const operationDate = demoDate(entry.day, today)
+    complete = false
+    if (blockedBy) {
+      run.record(step, 'skipped', `waits for ${blockedBy}; posting out of date order would break the numbering`)
+      continue
+    }
+    const operationDate = fixedDate(item.date, today)
     if (!operationDate) {
-      run.record(step, 'conflict', `today (${today}) is before December 2026`)
+      run.record(step, 'conflict', `the date ${item.date} is after today (${today})`)
+      blockedBy = item.number
       continue
     }
-    const debitAccount = run.accounts?.[entry.debit]
-    const creditAccount = run.accounts?.[entry.credit]
-    if (!debitAccount || !creditAccount) {
-      run.record(step, 'skipped', `needs accounts ${ACCOUNT_NUMBERS[entry.debit]} and ${ACCOUNT_NUMBERS[entry.credit]}`)
+    if (latestPosted && operationDate < latestPosted) {
+      run.record(step, 'conflict', `a later seed posting (${latestPosted}) is already in the ledger; posting this one now would break the date order of the numbers; rebuild the database`)
+      blockedBy = item.number
       continue
     }
-    if (run.missing(step, `would post on ${operationDate}`)) continue
-    keyParameters = keyParameters ?? (await readKeyParameters(run))
-    if (!keyParameters) {
-      run.record(step, 'conflict', 'cannot read the idempotency key parameters')
+    const period = await ensurePeriodOpen(run, posting, operationDate)
+    if (period === 'blocked') {
+      blockedBy = item.number
       continue
     }
-    const key = deterministicIdempotencyKey({ ...keyParameters, tenantId: scope.tenantId, organizationId: scope.organizationId, marker: entry.number })
-    const posted = await run.api.request('POST', '/api/ledger/journal-entries', {
-      headers: { 'Idempotency-Key': key },
-      body: {
-        operationDate,
-        documentNumber: entry.number,
-        description: entry.description,
-        lines: [
-          { accountId: debitAccount, debit: entry.amount },
-          { accountId: creditAccount, credit: entry.amount },
-        ],
-      },
-    })
-    const replayed = posted.headers?.get?.('idempotency-replayed') === 'true'
-    if (posted.status === 201 || posted.status === 200) {
-      run.record(step, replayed ? 'exists' : 'created', `no. ${posted.body?.sequenceNumber ?? '?'}, ${operationDate}${replayed ? ' (replayed)' : ''}`)
+    if (period === 'pending') continue
+    let status
+    if (posting.kind === 'invoice') {
+      const invoiceId = run.invoiceIds?.[item.number]
+      if (!invoiceId) {
+        status = run.mode === 'apply'
+          ? run.record(step, 'skipped', 'invoice not there')
+          : run.record(step, run.mode === 'check' ? 'missing' : 'planned', 'invoice not there yet')
+      } else {
+        status = await ensurePosted(run, item, invoiceId, operationDate)
+      }
     } else {
-      run.record(step, 'conflict', `post refused (HTTP ${posted.status} ${posted.body?.error ?? ''})`.trim())
+      status = await postManualEntry(run, scope, item, operationDate)
     }
+    if (status === 'conflict' || status === 'skipped') blockedBy = item.number
+    else if (status === 'created' || status === 'exists') continue
+  }
+  if (complete) {
+    run.seedComplete = true
+    return
+  }
+  if (run.mode === 'apply' && !blockedBy) {
+    const after = await findEntries(run)
+    run.seedComplete = Boolean(after) && SEED_POSTINGS.every((posting) => after.byNumber.has(posting.item.number))
+  }
+}
+
+async function stepLockSeedPeriods(run) {
+  for (const spec of SEED_PERIODS.filter((period) => period.lockAfterSeed)) {
+    const step = `fiscal period ${spec.start.slice(0, 7)} locked after the seed`
+    if (!run.lockSeedPeriods) {
+      run.record(step, 'skipped', '--no-lock')
+      continue
+    }
+    const period = coveringPeriod(run.periods, spec.start)
+    if (period?.isLocked) {
+      run.record(step, 'exists', 'locked')
+      continue
+    }
+    if (!run.seedComplete) {
+      if (run.mode === 'apply') run.record(step, 'skipped', 'the seed postings are not complete')
+      else run.missing(step, 'would lock it after the seed postings')
+      continue
+    }
+    if (!period) {
+      run.record(step, 'conflict', 'no fiscal period covers it')
+      continue
+    }
+    if (run.missing(step, 'open; would lock it')) continue
+    const locked = await run.api.request('POST', `/api/ledger/fiscal-periods/${period.id}/lock`, { body: {} })
+    if (locked.status === 200) {
+      period.isLocked = true
+      run.record(step, 'created', 'locked')
+    } else {
+      run.record(step, 'conflict', `lock refused (HTTP ${locked.status})`)
+    }
+  }
+}
+
+/** Exact comparison of two decimal strings ("3612.67" equals "3612.6700"). */
+export function sameAmount(actual, expected) {
+  const normalize = (value) => {
+    const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(String(value ?? '').trim())
+    if (!match) return null
+    const fraction = (match[3] ?? '').replace(/0+$/, '')
+    const whole = match[2].replace(/^0+(?=\d)/, '')
+    const zero = whole === '0' && fraction === ''
+    return `${zero ? '' : match[1]}${whole}.${fraction}`
+  }
+  const a = normalize(actual)
+  return a !== null && a === normalize(expected)
+}
+
+async function readTrialBalance(run, periodId) {
+  const rows = []
+  let first = null
+  for (let page = 1; page <= MAX_PAGES; page += 1) {
+    const params = new URLSearchParams({ periodId, page: String(page), pageSize: '100' })
+    if (first) params.set('reportVersion', first.reportVersion)
+    const response = await run.api.request('GET', `/api/ledger/reports/trial-balance?${params}`)
+    if (response.status !== 200) return { ok: false, status: response.status, error: response.body?.error ?? null }
+    if (!first) first = response.body
+    rows.push(...(response.body?.rows ?? []))
+    if (page >= Number(response.body?.totalPages ?? 1)) break
+  }
+  return { ok: true, report: { ...first, rows } }
+}
+
+/** Differences between a trial balance and runbook v7 (empty when they agree). */
+export function compareReport(report, expected = EXPECTED_REPORT) {
+  const differences = []
+  if (report.zeroSumCheck !== true) differences.push('zeroSumCheck is not true')
+  for (const [field, value] of Object.entries(expected.totals)) {
+    if (!sameAmount(report.totals?.[field], value)) differences.push(`totals.${field} ${report.totals?.[field]} != ${value}`)
+  }
+  for (const [number, figures] of Object.entries(expected.accounts)) {
+    const row = (report.rows ?? []).find((item) => item.rowKind === 'account' && item.accountNumber === number)
+    if (!row) {
+      differences.push(`account ${number} missing`)
+      continue
+    }
+    for (const [field, value] of Object.entries(figures)) {
+      if (!sameAmount(row[field], value)) differences.push(`${number}.${field} ${row[field]} != ${value}`)
+    }
+  }
+  return differences
+}
+
+async function stepVerify(run) {
+  const steps = [
+    'entry numbers follow the dates (no. 1..7)',
+    `trial balance ${REPORT_PERIOD.start.slice(0, 7)} matches runbook v7`,
+    `trial balance ${GO_LIVE_PERIOD.start.slice(0, 7)} refused (go-live month)`,
+  ]
+  if (run.liveInvoice) steps.push(`invoice ${DEMO_LIVE_INVOICE.number} gross ${LIVE_INVOICE_GROSS}`)
+  if (!run.seedComplete) {
+    for (const step of steps) {
+      if (run.mode === 'apply') run.record(step, 'skipped', 'the seed postings are not complete')
+      else run.missing(step, 'needs the seed postings')
+    }
+    return
+  }
+  const entries = await findEntries(run)
+  if (!entries) run.record(steps[0], 'conflict', 'cannot list journal entries')
+  else {
+    const numbers = SEED_POSTINGS.map((posting) => Number(entries.byNumber.get(posting.item.number)?.sequenceNumber))
+    const expected = SEED_POSTINGS.map((_, index) => index + 1)
+    if (numbers.every((value, index) => value === expected[index])) run.record(steps[0], 'exists', SEED_POSTINGS.map((posting, index) => `${index + 1} ${posting.item.number}`).join(', '))
+    else run.record(steps[0], 'conflict', `numbers ${numbers.join(',')} in date order, expected ${expected.join(',')}`)
+  }
+
+  await readPeriods(run)
+  const reportPeriod = coveringPeriod(run.periods, REPORT_PERIOD.start)
+  if (!reportPeriod) run.record(steps[1], 'conflict', 'no fiscal period for November 2026')
+  else {
+    const read = await readTrialBalance(run, reportPeriod.id)
+    if (!read.ok) run.record(steps[1], 'conflict', `HTTP ${read.status}${read.error ? ` ${read.error}` : ''}`)
+    else {
+      const differences = compareReport(read.report)
+      if (differences.length) run.record(steps[1], 'conflict', differences.slice(0, 6).join('; '))
+      else run.record(steps[1], 'exists', `period ${EXPECTED_REPORT.totals.periodDebit}/${EXPECTED_REPORT.totals.periodCredit}, year to date ${EXPECTED_REPORT.totals.ytdDebit}/${EXPECTED_REPORT.totals.ytdCredit}, debits equal credits`)
+    }
+  }
+
+  const goLivePeriod = coveringPeriod(run.periods, GO_LIVE_PERIOD.start)
+  if (!goLivePeriod) run.record(steps[2], 'conflict', 'no fiscal period for October 2026')
+  else {
+    const response = await run.api.request('GET', `/api/ledger/reports/trial-balance?${new URLSearchParams({ periodId: goLivePeriod.id, page: '1', pageSize: '1' })}`)
+    if (response.status === 422 && response.body?.error === 'go_live_reporting_unsupported') run.record(steps[2], 'exists', '422 go_live_reporting_unsupported')
+    else run.record(steps[2], 'conflict', `expected 422 go_live_reporting_unsupported, got HTTP ${response.status} ${response.body?.error ?? ''}`.trim())
+  }
+
+  if (run.liveInvoice) {
+    const found = await findInvoice(run, DEMO_LIVE_INVOICE.number)
+    const gross = found.invoice ? found.invoice.grandTotalGrossAmount ?? found.invoice.grand_total_gross_amount : undefined
+    if (!found.ok || !found.invoice) run.record(steps[3], 'conflict', 'invoice not found')
+    else if (!sameAmount(gross, LIVE_INVOICE_GROSS)) run.record(steps[3], 'conflict', `gross ${gross} != ${LIVE_INVOICE_GROSS}`)
+    else run.record(steps[3], 'exists', `gross ${LIVE_INVOICE_GROSS}`)
   }
 }
 
@@ -682,6 +1013,9 @@ export async function runSetup({ options, credentials, fetchImpl, runCli, log, t
   run.roles = options.roles
   run.unlockDecember = options.unlockDecember
   run.eurInvoice = options.eurInvoice
+  run.liveInvoice = options.liveInvoice ?? true
+  run.unlockSeedPeriods = options.unlockSeedPeriods ?? false
+  run.lockSeedPeriods = options.lockSeedPeriods ?? true
   run.importChart = options.importChart
   log(`mode: ${options.mode}; organization ${scope.organizationId}; today (UTC) ${today}`)
   await api.login(credentials)
@@ -694,7 +1028,9 @@ export async function runSetup({ options, credentials, fetchImpl, runCli, log, t
   await stepAttest(run, scope, today)
   await stepArSettings(run)
   await stepInvoices(run, scope, today)
-  await stepManualEntries(run, scope, today)
+  await stepSeedPostings(run, scope, today)
+  await stepLockSeedPeriods(run)
+  await stepVerify(run)
   const summary = summarize(run.results, options.mode)
   log(`summary: ${summary.line}`)
   return { results: run.results, ...summary }
