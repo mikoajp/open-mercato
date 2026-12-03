@@ -34,14 +34,16 @@ export function formatPostedDecimal(value: string, locale?: string): string {
 
 /**
  * Formats units of 1/10 000 for display in `locale`: at least two and at most
- * four decimals, digits grouped the way the locale groups them.
+ * four decimals, digits grouped with the locale's separator. Grouping is
+ * forced (`useGrouping: 'always'`): Polish CLDR data groups only from five
+ * digits, which would show 2000,00 next to 14 760,00 in one column.
  */
 export function formatAmountUnits(units: bigint, locale?: string): string {
   const negative = units < BigInt(0)
   const absolute = negative ? -units : units
   const whole = absolute / SCALE
   const fraction = (absolute % SCALE).toString().padStart(AMOUNT_SCALE_DIGITS, '0').replace(/0+$/, '').padEnd(2, '0')
-  const wholeText = whole.toLocaleString(locale)
+  const wholeText = new Intl.NumberFormat(locale, { useGrouping: 'always' }).format(whole)
   return `${negative ? '-' : ''}${wholeText}${decimalSeparator(locale)}${fraction}`
 }
 

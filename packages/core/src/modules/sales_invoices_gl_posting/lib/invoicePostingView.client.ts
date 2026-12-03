@@ -144,7 +144,8 @@ const AMOUNT_PATTERN = /^(-?)(\d+)(?:\.(\d+))?$/
 
 /**
  * Formats an exact decimal string for display without converting it to a
- * JavaScript number: grouped whole part, at least two and at most four
+ * JavaScript number: grouped whole part (grouping forced, so a four-digit
+ * Polish amount reads 2 000,00 like the ledger), at least two and at most four
  * decimals. A value that is not a decimal string is shown as is.
  */
 export function formatAmount(value: string, locale?: string): string {
@@ -152,7 +153,7 @@ export function formatAmount(value: string, locale?: string): string {
   if (!match) return value
   const [, sign, wholeDigits, fractionDigits = ''] = match
   const fraction = fractionDigits.slice(0, 4).replace(/0+$/, '').padEnd(2, '0')
-  const whole = BigInt(wholeDigits).toLocaleString(locale)
+  const whole = new Intl.NumberFormat(locale, { useGrouping: 'always' }).format(BigInt(wholeDigits))
   const separator = (1.5).toLocaleString(locale).charAt(1)
   const negative = sign === '-' && (BigInt(wholeDigits) !== BigInt(0) || /[1-9]/.test(fraction))
   return `${negative ? '-' : ''}${whole}${separator}${fraction}`

@@ -58,6 +58,15 @@ describe('formatAmountUnits', () => {
     expect(formatAmountUnits(BigInt(12345678900), 'de-DE')).toBe('1.234.567,89')
     expect(formatAmountUnits(BigInt(12345678900), 'en-US')).toBe('1,234,567.89')
   })
+
+  it('groups four-digit amounts in Polish like longer ones', () => {
+    // Polish CLDR data alone would print 2000,00 next to 14 760,00.
+    expect(formatAmountUnits(BigInt(20000000), 'pl')).toBe('2\u00a0000,00')
+    expect(formatAmountUnits(BigInt(12345000), 'pl')).toBe('1\u00a0234,50')
+    expect(formatAmountUnits(BigInt(147600000), 'pl')).toBe('14\u00a0760,00')
+    expect(formatAmountUnits(BigInt(9990000), 'pl')).toBe('999,00')
+    expect(formatAmountUnits(BigInt(-27600000), 'pl')).toBe('-2\u00a0760,00')
+  })
 })
 
 describe('formatAmountOrBlank', () => {
