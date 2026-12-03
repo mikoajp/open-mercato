@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   ACCOUNT_NUMBERS,
+  DEMO_HIDDEN_SIDEBAR_ITEMS,
   EXPECTED_REPORT,
   SEED_POSTINGS,
   UsageError,
@@ -9,6 +10,7 @@ import {
   compareReport,
   deterministicIdempotencyKey,
   fixedDate,
+  isTrimmedFeature,
   liveInvoiceDate,
   sameAmount,
   featureGranted,
@@ -102,8 +104,13 @@ function createFakeServer(overrides = {}) {
   const accounts = Object.fromEntries(Object.values(ACCOUNT_NUMBERS).map((number) => [number, nextId()]))
   const state = {
     registry: ['ledger.accounts.view', 'ledger.entries.view', 'ledger.entries.post', 'ledger.reports.view', 'ledger.periods.view', 'sales_invoices_gl_posting.invoices.view'],
-    roles: [{ id: 'role-admin', name: 'admin' }, { id: 'role-employee', name: 'employee' }],
-    acl: { 'role-admin': { isSuperAdmin: false, features: ['auth.*'], organizations: null }, 'role-employee': { isSuperAdmin: false, features: [], organizations: [ORG] } },
+    roles: [{ id: 'role-admin', name: 'admin' }, { id: 'role-employee', name: 'employee' }, { id: 'role-superadmin', name: 'superadmin' }],
+    acl: {
+      'role-admin': { isSuperAdmin: false, features: ['auth.*'], organizations: null },
+      'role-employee': { isSuperAdmin: false, features: [], organizations: [ORG] },
+      'role-superadmin': { isSuperAdmin: true, features: [], organizations: null },
+    },
+    sidebar: {},
     periods: [],
     currencies: [],
     keyRequired: false,
@@ -144,6 +151,16 @@ function createFakeServer(overrides = {}) {
     if (pathname === '/api/auth/roles/acl' && method === 'PUT') {
       state.acl[body.roleId] = { ...state.acl[body.roleId], features: body.features, organizations: body.organizations }
       return json(200, { ok: true })
+    }
+    if (pathname === '/api/auth/sidebar/preferences' && method === 'GET') {
+      const roleId = query.get('roleId')
+      const settings = state.sidebar[roleId] ?? { version: 1, groupOrder: [], groupLabels: {}, itemLabels: {}, hiddenItems: [], itemOrder: {} }
+      return json(200, { locale: 'pl', settings, canApplyToRoles: true, roles: [], scope: { type: 'role', roleId }, updatedAt: null })
+    }
+    if (pathname === '/api/auth/sidebar/preferences' && method === 'PUT') {
+      const { scope: target, ...settings } = body
+      state.sidebar[target.roleId] = settings
+      return json(200, { locale: 'pl', settings, canApplyToRoles: true, roles: [], scope: target, updatedAt: '2026-12-04T10:00:00.000Z', appliedRoles: [], clearedRoles: [] })
     }
     if (pathname === '/api/ledger/fiscal-periods' && method === 'GET') return json(200, { items: state.periods, total: state.periods.length, totalPages: 1 })
     if (pathname === '/api/ledger/fiscal-periods/generate') {
@@ -697,8 +714,9 @@ test('argument parsing and credentials', () => {
   const parsed = parseArgs(['--base-url', 'http://localhost:3921/', '--tenant', TENANT, '--org', ORG, '--check', '--roles', 'admin, employee'])
   assert.equal(parsed.importChart, true)
   assert.equal(parseArgs(['--base-url', 'http://x', '--tenant', TENANT, '--org', ORG, '--no-import-chart']).importChart, false)
-  const flags = parseArgs(['--base-url', 'http://x', '--tenant', TENANT, '--org', ORG, '--unlock-seed-periods', '--no-lock', '--no-live-invoice'])
-  assert.deepEqual([flags.unlockSeedPeriods, flags.lockSeedPeriods, flags.liveInvoice], [true, false, false])
+  const flags = parseArgs(['--base-url', 'http://x', '--tenant', TENANT, '--org', ORG, '--unlock-seed-periods', '--no-lock', '--no-live-invoice', '--demo-sidebar', '--demo-admin-trim'])
+  assert.deepEqual([flags.unlockSeedPeriods, flags.lockSeedPeriods, flags.liveInvoice, flags.demoSidebar, flags.demoAdminTrim], [true, false, false, true, true])
+  assert.deepEqual([parsed.demoSidebar, parsed.demoAdminTrim], [false, false])
   assert.deepEqual([parsed.unlockSeedPeriods, parsed.lockSeedPeriods, parsed.liveInvoice], [false, true, true])
   assert.equal(parsed.baseUrl, 'http://localhost:3921')
   assert.equal(parsed.mode, 'check')
@@ -708,4 +726,48 @@ test('argument parsing and credentials', () => {
   assert.throws(() => parseArgs(['--base-url', 'http://x', '--tenant', TENANT, '--org', ORG, '--force']), UsageError)
   assert.throws(() => readCredentials({}), UsageError)
   assert.deepEqual(readCredentials({ OM_INIT_SUPERADMIN_EMAIL: 'a@b.c', OM_INIT_SUPERADMIN_PASSWORD: 'p' }), { email: 'a@b.c', password: 'p' })
+})
+
+test('--demo-sidebar hides the demo items for admin and superadmin, keeps existing ones, and is idempotent', async () => {
+  const server = createFakeServer({ sidebar: { 'role-admin': { version: 1, groupOrder: ['g'], groupLabels: {}, itemLabels: {}, hiddenItems: ['/backend/custom'], itemOrder: {} } } })
+  const plain = await run(server)
+  assert.equal(statusOf(plain, 'demo sidebar (admin)'), undefined, 'off by default')
+  const dry = await run(server, { demoSidebar: true, mode: 'dry-run' })
+  assert.equal(statusOf(dry, 'demo sidebar (admin)'), 'planned')
+  const check = await run(server, { demoSidebar: true, mode: 'check' })
+  assert.equal(check.exitCode, 1)
+  const applied = await run(server, { demoSidebar: true })
+  assert.equal(applied.exitCode, 0, applied.output)
+  assert.equal(statusOf(applied, 'demo sidebar (admin)'), 'created')
+  assert.equal(statusOf(applied, 'demo sidebar (superadmin)'), 'created')
+  assert.deepEqual(server.state.sidebar['role-admin'].hiddenItems, ['/backend/custom', ...DEMO_HIDDEN_SIDEBAR_ITEMS])
+  assert.deepEqual(server.state.sidebar['role-admin'].groupOrder, ['g'])
+  assert.deepEqual(server.state.sidebar['role-superadmin'].hiddenItems, DEMO_HIDDEN_SIDEBAR_ITEMS)
+  assert.ok(DEMO_HIDDEN_SIDEBAR_ITEMS.includes('/backend/default-account-posting-rules'))
+  assert.ok(!DEMO_HIDDEN_SIDEBAR_ITEMS.some((href) => href.startsWith('/backend/sales_invoices_gl_posting') || href.startsWith('/backend/ledger')))
+  const rerun = await run(server, { demoSidebar: true, mode: 'check' })
+  assert.equal(rerun.exitCode, 0, rerun.output)
+  assert.equal(statusOf(rerun, 'demo sidebar (admin)'), 'exists')
+})
+
+test('--demo-admin-trim removes only the AI and customer portal features of the admin role', async () => {
+  const features = ['auth.*', 'ledger.*', 'ai_assistant.*', 'ai_assistant.view', 'customer_accounts.*', 'ai_assistant_extra.view', 'sales.*']
+  const server = createFakeServer({
+    acl: {
+      'role-admin': { isSuperAdmin: false, features, organizations: null },
+      'role-employee': { isSuperAdmin: false, features: [], organizations: [ORG] },
+      'role-superadmin': { isSuperAdmin: true, features: [], organizations: null },
+    },
+  })
+  const check = await run(server, { demoAdminTrim: true, mode: 'check' })
+  assert.equal(statusOf(check, 'admin role without ai_assistant.*, customer_accounts.*'), 'missing')
+  const applied = await run(server, { demoAdminTrim: true })
+  assert.equal(applied.exitCode, 0, applied.output)
+  const left = server.state.acl['role-admin'].features
+  assert.ok(!left.some((feature) => feature.startsWith('ai_assistant.') || feature.startsWith('customer_accounts.')))
+  for (const kept of ['auth.*', 'ledger.*', 'sales.*', 'ai_assistant_extra.view']) assert.ok(left.includes(kept), kept)
+  const rerun = await run(server, { demoAdminTrim: true, mode: 'check' })
+  assert.equal(statusOf(rerun, 'admin role without ai_assistant.*, customer_accounts.*'), 'exists')
+  assert.equal(isTrimmedFeature('customer_accounts.users.view'), true)
+  assert.equal(isTrimmedFeature('customers.*'), false)
 })

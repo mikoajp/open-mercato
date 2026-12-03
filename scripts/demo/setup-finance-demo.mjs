@@ -97,6 +97,41 @@ export const EXPECTED_REPORT = {
   },
 }
 
+// Demo look (--demo-sidebar): sidebar entries hidden for the admin and
+// superadmin roles through the role sidebar preference. Visibility only: no
+// feature changes, every page and API keeps working (demo-menu-audit).
+export const DEMO_SIDEBAR_ROLES = ['admin', 'superadmin']
+export const DEMO_HIDDEN_SIDEBAR_ITEMS = [
+  '/backend/calendar',
+  '/backend/customers/companies',
+  '/backend/customer-tasks',
+  '/backend/customers/deals',
+  '/backend/customers/people',
+  '/backend/catalog/categories',
+  '/backend/catalog/prices',
+  '/backend/catalog/products',
+  '/backend/sales/documents/create',
+  '/backend/sales/orders',
+  '/backend/sales/quotes',
+  '/backend/sales/channels',
+  '/backend/storage/attachments',
+  '/backend/definitions',
+  '/backend/instances',
+  '/backend/work-inbox',
+  '/backend/events',
+  '/backend/rules',
+  '/backend/sets',
+  '/backend/logs',
+  '/backend/inbox-ops',
+  '/backend/cost-centers',
+  '/backend/default-account-posting-rules',
+  '/backend/posting_rules/settings',
+]
+// --demo-admin-trim: features removed from the admin role only (the AI
+// button and the AI / customer portal settings disappear). Superadmin keeps
+// everything by isSuperAdmin.
+export const DEMO_ADMIN_TRIMMED_MODULES = ['ai_assistant', 'customer_accounts']
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const PAGE_SIZE = 100
 const MAX_PAGES = 50
@@ -116,6 +151,8 @@ export function parseArgs(argv) {
     eurInvoice: true,
     liveInvoice: true,
     importChart: true,
+    demoSidebar: false,
+    demoAdminTrim: false,
     appDir: null,
   }
   const takeValue = (index, name) => {
@@ -167,6 +204,12 @@ export function parseArgs(argv) {
       case '--no-live-invoice':
         options.liveInvoice = false
         break
+      case '--demo-sidebar':
+        options.demoSidebar = true
+        break
+      case '--demo-admin-trim':
+        options.demoAdminTrim = true
+        break
       case '--no-import-chart':
         options.importChart = false
         break
@@ -189,7 +232,7 @@ export function parseArgs(argv) {
 export const USAGE = [
   'Usage: node scripts/demo/setup-finance-demo.mjs --base-url <url> --tenant <tenantId> --org <organizationId>',
   '         [--dry-run | --check] [--roles admin,employee] [--unlock-december] [--unlock-seed-periods] [--no-lock]',
-  '         [--no-eur-invoice] [--no-live-invoice] [--no-import-chart] [--app-dir apps/mercato]',
+  '         [--no-eur-invoice] [--no-live-invoice] [--no-import-chart] [--demo-sidebar] [--demo-admin-trim] [--app-dir apps/mercato]',
   'Credentials: OM_DEMO_EMAIL / OM_DEMO_PASSWORD (or OM_INIT_SUPERADMIN_EMAIL / OM_INIT_SUPERADMIN_PASSWORD).',
 ].join('\n')
 
@@ -997,6 +1040,82 @@ async function stepVerify(run) {
   }
 }
 
+async function findRole(run, scope, roleName) {
+  const roles = await run.api.request('GET', `/api/auth/roles?${new URLSearchParams({ search: roleName, tenantId: scope.tenantId, pageSize: '100' })}`)
+  return (roles.body?.items ?? []).find((item) => item.name === roleName) ?? null
+}
+
+async function stepDemoSidebar(run, scope) {
+  if (!run.demoSidebar) return
+  for (const roleName of DEMO_SIDEBAR_ROLES) {
+    const step = `demo sidebar (${roleName})`
+    const role = await findRole(run, scope, roleName)
+    if (!role) {
+      run.record(step, 'conflict', 'role not found in the tenant')
+      continue
+    }
+    const current = await run.api.request('GET', `/api/auth/sidebar/preferences?${new URLSearchParams({ roleId: role.id })}`)
+    if (current.status !== 200) {
+      run.record(step, 'conflict', `cannot read the role sidebar preference (HTTP ${current.status})`)
+      continue
+    }
+    const settings = current.body?.settings ?? {}
+    const hidden = Array.isArray(settings.hiddenItems) ? settings.hiddenItems : []
+    const lacking = DEMO_HIDDEN_SIDEBAR_ITEMS.filter((href) => !hidden.includes(href))
+    if (!lacking.length) {
+      run.record(step, 'exists', `${DEMO_HIDDEN_SIDEBAR_ITEMS.length} demo items hidden`)
+      continue
+    }
+    if (run.missing(step, `would hide ${lacking.length} items`)) continue
+    const saved = await run.api.request('PUT', '/api/auth/sidebar/preferences', {
+      body: {
+        version: settings.version,
+        groupOrder: settings.groupOrder ?? [],
+        groupLabels: settings.groupLabels ?? {},
+        itemLabels: settings.itemLabels ?? {},
+        itemOrder: settings.itemOrder ?? {},
+        hiddenItems: [...hidden, ...lacking],
+        scope: { type: 'role', roleId: role.id },
+      },
+    })
+    if (saved.status === 200) {
+      run.record(step, 'created', `hid ${lacking.length} items; restart the app, the menu cache keeps the old menu up to 30 min`)
+    } else {
+      run.record(step, 'conflict', `save refused (HTTP ${saved.status})`)
+    }
+  }
+}
+
+export function isTrimmedFeature(feature) {
+  return DEMO_ADMIN_TRIMMED_MODULES.some((module) => feature === `${module}.*` || feature.startsWith(`${module}.`))
+}
+
+async function stepDemoAdminTrim(run, scope) {
+  if (!run.demoAdminTrim) return
+  const step = `admin role without ${DEMO_ADMIN_TRIMMED_MODULES.map((module) => `${module}.*`).join(', ')}`
+  const role = await findRole(run, scope, 'admin')
+  if (!role) return run.record(step, 'conflict', 'role not found in the tenant')
+  const aclResponse = await run.api.request('GET', `/api/auth/roles/acl?${new URLSearchParams({ roleId: role.id, tenantId: scope.tenantId })}`)
+  if (aclResponse.status !== 200) return run.record(step, 'conflict', `cannot read the role ACL (HTTP ${aclResponse.status})`)
+  const acl = aclResponse.body ?? {}
+  if (acl.isSuperAdmin) return run.record(step, 'conflict', 'the admin role is a super-admin role; removing features would change nothing')
+  const granted = Array.isArray(acl.features) ? acl.features : []
+  const removed = granted.filter(isTrimmedFeature)
+  if (!removed.length) return run.record(step, 'exists', 'none granted')
+  if (run.missing(step, `would remove ${removed.join(', ')}`)) return
+  const update = await run.api.request('PUT', '/api/auth/roles/acl', {
+    body: {
+      roleId: role.id,
+      tenantId: scope.tenantId,
+      features: granted.filter((feature) => !isTrimmedFeature(feature)),
+      organizations: acl.organizations ?? null,
+    },
+  })
+  return update.status === 200
+    ? run.record(step, 'created', `removed ${removed.join(', ')} (to undo: grant them again)`)
+    : run.record(step, 'conflict', `update refused (HTTP ${update.status})`)
+}
+
 export function summarize(results, mode) {
   const counts = {}
   for (const result of results) counts[result.status] = (counts[result.status] ?? 0) + 1
@@ -1016,6 +1135,8 @@ export async function runSetup({ options, credentials, fetchImpl, runCli, log, t
   run.liveInvoice = options.liveInvoice ?? true
   run.unlockSeedPeriods = options.unlockSeedPeriods ?? false
   run.lockSeedPeriods = options.lockSeedPeriods ?? true
+  run.demoSidebar = options.demoSidebar ?? false
+  run.demoAdminTrim = options.demoAdminTrim ?? false
   run.importChart = options.importChart
   log(`mode: ${options.mode}; organization ${scope.organizationId}; today (UTC) ${today}`)
   await api.login(credentials)
@@ -1031,6 +1152,8 @@ export async function runSetup({ options, credentials, fetchImpl, runCli, log, t
   await stepSeedPostings(run, scope, today)
   await stepLockSeedPeriods(run)
   await stepVerify(run)
+  await stepDemoSidebar(run, scope)
+  await stepDemoAdminTrim(run, scope)
   const summary = summarize(run.results, options.mode)
   log(`summary: ${summary.line}`)
   return { results: run.results, ...summary }
