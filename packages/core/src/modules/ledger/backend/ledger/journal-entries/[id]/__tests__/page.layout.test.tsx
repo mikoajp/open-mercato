@@ -41,7 +41,7 @@ const line = (id: string, debit: string, credit: string, extra: Record<string, u
   ...extra,
 })
 
-function mockEntry(lines: unknown[]) {
+function mockEntry(lines: unknown[], entryExtra: Record<string, unknown> = {}) {
   apiCallMock.mockImplementation(async (url: string) => {
     if (url.startsWith('/api/ledger/journal-entries?id=')) {
       return {
@@ -52,6 +52,7 @@ function mockEntry(lines: unknown[]) {
             id: 'e1', organizationId: 'org-b', sequenceNumber: 7, postedAt: '2026-09-25T10:00:00.000Z', operationDate: '2026-09-25',
             documentType: 'FV', documentNumber: '09/2026/118', documentDate: null, postedBy: null,
             description: 'Korekta kosztu usług IT', type: 'NORMAL', currencyId: 'pln', referenceType: null, referenceId: null, lines,
+            ...entryExtra,
           }],
         },
       }
@@ -94,6 +95,15 @@ it('lays out document data, lines and a balanced summary without write actions',
   expect(screen.queryByRole('button', { name: /save|post/i })).toBeNull()
   expect(screen.getByRole('link', { name: /Open chart of accounts/ }).getAttribute('href')).toBe('/backend/ledger/accounts')
   expect(screen.queryByRole('link', { name: 'Audit log' })).toBeNull()
+})
+
+it('does not show the poster as a raw user id', async () => {
+  const userId = 'ff1ba67f-be41-490a-979e-9c49105b430b'
+  mockEntry([line('l1', '1.0000', '0.0000'), line('l2', '0.0000', '1.0000')], { postedBy: userId })
+  renderWithProviders(<JournalEntryDetailPage params={{ id: 'e1' }} />)
+  await screen.findByRole('heading', { name: 'Journal entry #7' })
+  expect(screen.queryByText('Posted by')).toBeNull()
+  expect(screen.queryByText(userId)).toBeNull()
 })
 
 it('shows the cost center column only when line dimension data exists', async () => {
