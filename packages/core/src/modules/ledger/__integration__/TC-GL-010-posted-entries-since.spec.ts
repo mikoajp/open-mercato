@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
+import { readdirSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { asValue, createContainer } from 'awilix'
 import { MikroORM } from '@mikro-orm/core'
 import { PostgreSqlDriver, type EntityManager } from '@mikro-orm/postgresql'
@@ -20,11 +23,6 @@ import {
   listPostedEntriesSince,
   type PostedEntry,
 } from '@open-mercato/core/modules/ledger/lib/postedEntriesSince'
-import { Migration20260922093649 } from '@open-mercato/core/modules/ledger/migrations/Migration20260922093649'
-import { Migration20261012120000 } from '@open-mercato/core/modules/ledger/migrations/Migration20261012120000'
-import { Migration20261013090000 } from '@open-mercato/core/modules/ledger/migrations/Migration20261013090000'
-import { Migration20261023110000 } from '@open-mercato/core/modules/ledger/migrations/Migration20261023110000'
-import { Migration20261029120000 } from '@open-mercato/core/modules/ledger/migrations/Migration20261029120000'
 
 /**
  * TC-GL-010: `listPostedEntriesSince`, the reconciliation read behind the
@@ -41,16 +39,27 @@ import { Migration20261029120000 } from '@open-mercato/core/modules/ledger/migra
 
 const WAIT_MS = 1500
 
-const migrations = [
-  Migration20260922093649,
-  Migration20261012120000,
-  Migration20261013090000,
-  Migration20261023110000,
-  Migration20261029120000,
-]
+const migrationsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'migrations')
+const migrationNames = readdirSync(migrationsDir)
+  .filter((file) => /^Migration\d+\.ts$/.test(file))
+  .map((file) => file.replace(/\.ts$/, ''))
+  .sort()
+
+type MigrationClass = { prototype: { up(): Promise<void> } }
+
+async function loadMigrations(): Promise<MigrationClass[]> {
+  const loaded: MigrationClass[] = []
+  for (const name of migrationNames) {
+    const moduleExports = (await import(`@open-mercato/core/modules/ledger/migrations/${name}`)) as Record<string, MigrationClass | undefined>
+    const MigrationExport = moduleExports[name]
+    if (!MigrationExport) throw new Error(`[internal] Ledger migration ${name} does not export ${name}`)
+    loaded.push(MigrationExport)
+  }
+  return loaded
+}
 
 async function migrateUp(client: IntegrationDbClient) {
-  for (const MigrationClass of migrations) {
+  for (const MigrationClass of await loadMigrations()) {
     const statements: string[] = []
     const migration = Object.create(MigrationClass.prototype) as { up(): Promise<void> }
     Object.defineProperty(migration, 'addSql', { value: (statement: string) => statements.push(statement) })
