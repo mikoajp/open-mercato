@@ -8,6 +8,7 @@ import { renderWithProviders } from '@open-mercato/shared/lib/testing/renderWith
 const apiCallMock = jest.fn()
 const pushMock = jest.fn()
 const flashMock = jest.fn()
+const confirmMock = jest.fn()
 let grantedFeatures: string[] = ['ledger.entries.view', 'ledger.entries.post', 'ledger.accounts.view', 'currencies.view']
 let currentOrganization: { id: string; name: string } | null = { id: 'org-a', name: 'Acme PL' }
 
@@ -20,6 +21,9 @@ jest.mock('@open-mercato/ui/backend/utils/apiCall', () => ({
   apiCall: (...args: unknown[]) => apiCallMock(...args),
 }))
 jest.mock('@open-mercato/ui/backend/FlashMessages', () => ({ flash: (...args: unknown[]) => flashMock(...args) }))
+jest.mock('@open-mercato/ui/backend/confirm-dialog', () => ({
+  useConfirmDialog: () => ({ confirm: (...args: unknown[]) => confirmMock(...args), ConfirmDialogElement: null }),
+}))
 jest.mock('@open-mercato/ui/backend/BackendChromeProvider', () => ({
   useBackendChrome: () => ({ payload: { grantedFeatures, currentOrganization } }),
 }))
@@ -98,6 +102,8 @@ beforeEach(() => {
   currentOrganization = { id: 'org-a', name: 'Acme PL' }
   pushMock.mockReset()
   flashMock.mockReset()
+  confirmMock.mockReset()
+  confirmMock.mockResolvedValue(true)
   ;(releaseIdempotencyKey as jest.Mock).mockReset()
   postResponse = { ok: true, status: 201, result: { journalEntryId: 'je-1', sequenceNumber: 7 } }
   apiCallMock.mockReset()
@@ -198,6 +204,52 @@ describe('manual journal entry page', () => {
     expect(body).not.toHaveProperty('currencyId')
     expect(releaseIdempotencyKey).toHaveBeenCalledWith('ledger.journal_entries.post')
     expect(flashMock).toHaveBeenCalledWith(expect.stringContaining('7'), 'success')
+  })
+
+  it('asks for confirmation before posting and posts once confirmed', async () => {
+    renderWithProviders(<CreateManualJournalEntryPage />)
+    fillBalancedEntry()
+    await act(async () => {
+      fireEvent.submit(screen.getByTestId('ledger-manual-entry-form'))
+    })
+    await waitFor(() => expect(pushMock).toHaveBeenCalledWith('/backend/ledger/journal-entries/je-1'))
+    expect(confirmMock).toHaveBeenCalledTimes(1)
+    expect(confirmMock).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Post the journal entry?',
+      text: 'The entry will be posted to the general ledger. This cannot be undone; it can only be corrected by a reversal.',
+      confirmText: 'Post',
+    }))
+    expect(postCalls()).toHaveLength(1)
+  })
+
+  it('posts nothing when the confirmation is cancelled and lets the user post again', async () => {
+    confirmMock.mockResolvedValue(false)
+    renderWithProviders(<CreateManualJournalEntryPage />)
+    fillBalancedEntry()
+    await act(async () => {
+      fireEvent.submit(screen.getByTestId('ledger-manual-entry-form'))
+    })
+    await waitFor(() => expect(confirmMock).toHaveBeenCalledTimes(1))
+    expect(postCalls()).toHaveLength(0)
+    expect(pushMock).not.toHaveBeenCalled()
+    expect((screen.getByTestId('ledger-manual-entry-post') as HTMLButtonElement).disabled).toBe(false)
+    expect((document.getElementById('manual-entry-description') as HTMLTextAreaElement).value).toBe('Opening cash')
+
+    confirmMock.mockResolvedValue(true)
+    await act(async () => {
+      fireEvent.submit(screen.getByTestId('ledger-manual-entry-form'))
+    })
+    await waitFor(() => expect(postCalls()).toHaveLength(1))
+    expect(confirmMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not ask for confirmation while the entry is incomplete', async () => {
+    renderWithProviders(<CreateManualJournalEntryPage />)
+    await act(async () => {
+      fireEvent.submit(screen.getByTestId('ledger-manual-entry-form'))
+    })
+    expect(confirmMock).not.toHaveBeenCalled()
+    expect(postCalls()).toHaveLength(0)
   })
 
   it('shows 400 details next to the description and the line they name', async () => {
