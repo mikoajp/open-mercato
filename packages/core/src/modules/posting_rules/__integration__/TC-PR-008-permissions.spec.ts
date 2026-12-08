@@ -23,7 +23,7 @@ const COST_CENTERS = '/api/posting_rules/cost-centers';
 const RULES = '/api/posting_rules/default-account-posting-rules';
 const SETTINGS = '/api/posting_rules/settings';
 const PAGES = ['/backend/posting_rules/settings', '/backend/cost-centers', '/backend/default-account-posting-rules'];
-const PASSWORD = 'Valid1!Pass';
+const PASSWORD = 'Valid1!Password';
 
 async function loginAsUser(page: Page, email: string, password: string): Promise<void> {
   const form = new URLSearchParams();
