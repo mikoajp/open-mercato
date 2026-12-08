@@ -355,11 +355,6 @@ export default function JournalEntryDetailPage({ params }: { params?: { id?: str
                   </Link>
                 </ReadOnlyField>
               ) : null}
-              {entry.postedBy ? (
-                <ReadOnlyField label={t('ledger.journal_entries.detail.field.postedBy', 'Posted by')}>
-                  <span className="font-mono text-xs">{entry.postedBy}</span>
-                </ReadOnlyField>
-              ) : null}
             </dl>
             {periodState.status === 'found' ? (
               <div>
