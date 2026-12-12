@@ -40,6 +40,31 @@ async function withEm<T>(work: (em: EntityManager) => Promise<T>): Promise<T> {
   }
 }
 
+type CliScope = { tenantId: string; organizationId: string }
+
+async function findScopeError(em: EntityManager, scope: CliScope): Promise<string | null> {
+  const rows = await em.execute<Array<{ tenant_id: string; deleted_at: Date | string | null }>>(
+    'select tenant_id::text as tenant_id, deleted_at from organizations where id = ?',
+    [scope.organizationId],
+  )
+  const organization = rows[0]
+  if (!organization || organization.deleted_at) return `Organization ${scope.organizationId} not found`
+  if (organization.tenant_id !== scope.tenantId) return `Organization ${scope.organizationId} does not belong to tenant ${scope.tenantId}`
+  return null
+}
+
+async function withScopedEm<T>(scope: CliScope, work: (em: EntityManager) => Promise<T>): Promise<T | null> {
+  return withEm(async (em) => {
+    const error = await findScopeError(em, scope)
+    if (error) {
+      console.error(error)
+      process.exitCode = 1
+      return null
+    }
+    return work(em)
+  })
+}
+
 const printState = (label: string, scope: { tenantId: string; organizationId: string }, state: ScopeState) =>
   console.log(JSON.stringify({ action: label, ...scope, ...state }))
 
@@ -50,7 +75,8 @@ const cutover: ModuleCli = {
     if (!parsed) return
     const off = parsed.args.off === true || parseBooleanToken(String(parsed.args.off ?? '')) === true
     const scope = { tenantId: parsed.tenantId, organizationId: parsed.organizationId }
-    const state = await withEm((em) => setIdempotencyKeyRequired(em, scope, !off))
+    const state = await withScopedEm(scope, (em) => setIdempotencyKeyRequired(em, scope, !off))
+    if (!state) return
     printState(off ? 'idempotency-cutover-off' : 'idempotency-cutover-on', scope, state)
   },
 }
@@ -61,7 +87,8 @@ const bumpEpoch: ModuleCli = {
     const parsed = readScope(rest, 'mercato ledger bump-epoch --tenant <tenantId> --org <organizationId>')
     if (!parsed) return
     const scope = { tenantId: parsed.tenantId, organizationId: parsed.organizationId }
-    const state = await withEm((em) => bumpIdempotencyEpoch(em, scope))
+    const state = await withScopedEm(scope, (em) => bumpIdempotencyEpoch(em, scope))
+    if (!state) return
     printState('bump-epoch', scope, state)
   },
 }
@@ -72,7 +99,8 @@ const invalidateReports: ModuleCli = {
     const parsed = readScope(rest, 'mercato ledger invalidate-reports --tenant <tenantId> --org <organizationId>')
     if (!parsed) return
     const scope = { tenantId: parsed.tenantId, organizationId: parsed.organizationId }
-    const state = await withEm((em) => bumpReportRevision(em, scope))
+    const state = await withScopedEm(scope, (em) => bumpReportRevision(em, scope))
+    if (!state) return
     printState('invalidate-reports', scope, state)
   },
 }
@@ -94,7 +122,8 @@ const attestBase: ModuleCli = {
     const parsed = readScope(rest, 'mercato ledger attest-base-currency --tenant <tenantId> --org <organizationId>')
     if (!parsed) return
     const scope = { tenantId: parsed.tenantId, organizationId: parsed.organizationId }
-    const result = await withEm((em) => attestBaseCurrency(em, scope))
+    const result = await withScopedEm(scope, (em) => attestBaseCurrency(em, scope))
+    if (!result) return
     console.log(JSON.stringify({ action: 'attest-base-currency', ...scope, ...result }))
     if (!result.ok) process.exitCode = 1
   },
