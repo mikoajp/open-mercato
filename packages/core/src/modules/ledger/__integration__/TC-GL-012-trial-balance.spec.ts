@@ -27,8 +27,9 @@ import {
  * counting, debits = credits for the whole report and for every period, and
  * the continuation token: a posting, a chart change or an account deletion
  * after page one gives `409 report_changed`; a posting still in flight while
- * a page is read stays invisible and the page stays consistent; posting
- * concurrently with page traversal yields either 409 or a consistent report.
+ * a page is read stays invisible and the page stays consistent; posting or
+ * creating an account concurrently with page traversal yields either 409 or a
+ * consistent report.
  *
  * Postings are seeded through the DB with explicit, increasing sequence
  * numbers (there is no posting route in Phase 1).
@@ -351,6 +352,26 @@ test.describe('TC-GL-012: trial balance', () => {
       }
       test.info().annotations.push({ type: 'race-outcomes', description: outcomes.join(',') });
       expect(outcomes.every((status) => status === 200 || status === 409)).toBe(true);
+
+      // Race: accounts created while pages are being traversed give 409 or a complete report, never a mix of charts.
+      const chartOutcomes: number[] = [];
+      for (let round = 0; round < 4; round += 1) {
+        const [traversal] = await Promise.all([
+          traverse(mar, 1),
+          new Promise((resolve) => setTimeout(resolve, 30 + round * 60)).then(() =>
+            account(`101-${20 + round}`, cashType, `QA chart race ${round}`)),
+        ]);
+        chartOutcomes.push(traversal.status);
+        if (traversal.status === 200) {
+          expect(traversal.rows).toHaveLength(traversal.first.total);
+          const rowKeys = traversal.rows.map((row) => `${row.rowKind}:${row.rowKind === 'account' ? row.accountId : row.accountTypeId}`);
+          expect(new Set(rowKeys).size, 'no row is repeated or taken from another chart').toBe(rowKeys.length);
+        } else {
+          expect(traversal.status).toBe(409);
+        }
+      }
+      test.info().annotations.push({ type: 'chart-race-outcomes', description: chartOutcomes.join(',') });
+      expect(chartOutcomes.every((status) => status === 200 || status === 409)).toBe(true);
     } finally {
       await deleteCurrenciesEntityIfExists(request, token, '/api/currencies/currencies', currencyId, { headers }).catch(() => undefined);
       await deleteOrganizationIfExists(request, token, organizationId);
